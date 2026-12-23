@@ -5,7 +5,8 @@
 (sections 5.2, 5.4, 7.3), `refocusing_plan.md` (2.5.2, 2.9),
 `macro_system.md`, and KERNEL.md parts II and IV. The first two were removed
 on 2026-12-23; "the evaluation doc" below means the first, last present at
-commit `bf99284`.
+commit `bf99284`. What remained valid in them is in `roadmap.md` (sections
+7.3, 8 and 10).
 
 **Read with care (note added 2026-12-23):** this note predates the execution
 model of 2026-07-17. It treats `@` as focus and `*` as the linearity

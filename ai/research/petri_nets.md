@@ -8,7 +8,9 @@ Nothing is in the repository yet.
 Companion to `temporal_logic_and_verification.md` (the model-checking
 machinery reused in §5) and `inspirations_from_other_languages.md` §1
 (the chemical-programming reading, which §6 puts to the test). That second
-note was removed on 2026-12-23 (last present at commit `bf99284`).
+note was removed on 2026-12-23 (last present at commit `bf99284`); the
+findings this note relies on are kept in `roadmap.md`: resolution is not
+multiset rewriting (section 10), tabling and the membrane (section 8).
 
 ---
 

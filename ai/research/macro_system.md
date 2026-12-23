@@ -4,7 +4,9 @@
 **Status:** Design note. Companion to `evaluation_and_directions.md`
 (sections 3.2, 5.2, 5.3) and `refocusing_plan.md` (2.8). Both were removed
 on 2026-12-23; "the evaluation doc" below means the first, last present at
-commit `bf99284`. Written after the
+commit `bf99284`. What remained valid in them is in `roadmap.md` (phase 1
+for the open actions of this note, sections 8 and 10 for the rest). Written
+after the
 `spec` demotion attempt was overturned; the failure exposed what a good
 macro system looks like under Stellogen's design premises.
 
