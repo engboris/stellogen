@@ -3,7 +3,18 @@
 **Date:** 2026-07-07
 **Status:** Design note. Companion to `evaluation_and_directions.md`
 (sections 5.2, 5.4, 7.3), `refocusing_plan.md` (2.5.2, 2.9),
-`macro_system.md`, and KERNEL.md parts II and IV. Written after the
+`macro_system.md`, and KERNEL.md parts II and IV. The first two were removed
+on 2026-12-23; "the evaluation doc" below means the first, last present at
+commit `bf99284`.
+
+**Read with care (note added 2026-12-23):** this note predates the execution
+model of 2026-07-17. It treats `@` as focus and `*` as the linearity
+modality; today `*` marks a catalyst, reactive is the default, and `@` is a
+seed mark. Its recommendation on internal polarities (make them inert) was
+not followed: `KERNEL.md` 1.2 specifies duality at every depth, so the
+`quote` design below must be redone. The admission rule still stands.
+
+Written after the
 meta-kernel census question: what is fair to add to the meta-kernel,
 what is lacking, what deserves factorization.
 
