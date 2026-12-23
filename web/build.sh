@@ -20,7 +20,9 @@ mkdir -p web_deploy
 
 # Copy files
 echo "Step 4: Copying files..."
-cp _build/default/web/playground.bc.js web_deploy/playground.js
+# -f: dune's build outputs are read-only, so a previous copy cannot be
+# overwritten in place
+cp -f _build/default/web/playground.bc.js web_deploy/playground.js
 cp web/index.html web_deploy/
 cp web/worker.js web_deploy/
 cp web/examples.js web_deploy/
