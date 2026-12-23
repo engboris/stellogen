@@ -49,7 +49,7 @@ jobs:
       - name: setup
         run: |
           opam install . --deps-only --with-test --with-doc
-          opam install ocamlformat
+          opam install ocamlformat.0.29.0
           opam clean --switch-cleanup
       - name: build
         run: |
