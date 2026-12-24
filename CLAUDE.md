@@ -247,7 +247,8 @@ exactly one of three kinds:
 - **Match**: `(~= c1 c2)` - checks unifiability of constellations (polarity-blind and guard-blind)
 
 ### Syntax Reference
-**See `examples/syntax.sg`** for comprehensive examples of all syntactic features including:
+There is no single reference file. **See `BASICS.md`** for the mechanics and
+**`test/syntax/*.sg`** for one small file per feature. The syntactic features are:
 - Rays, stars, and constellations
 - Reactive stars (default) vs catalysts (`*`), and identifiers (`#`)
 - Ground guards (`!X`)
@@ -291,14 +292,19 @@ The `§` in the expansion sends every call site to the check phase:
 ```stellogen
 (macro (:: Tested Test)
   §(forall Test T
+    (== (exec #Tested #T) ok)))
+
+(macro (::* Tested Test)
+  §(forall Test T
     (== (exec #Tested *#T) ok)))
 ```
 
-The success convention is deliberately user-defined: different practices
-judge differently (e.g. `examples/proofnets/mll.sg` defines `::lin` with
-plain markless `exec`, so both sides must be exactly consumed, instead
-of putting the test under `*`). The fixed, trusted part is only the base
-observations `==`/`~=`; every checking macro must bottom out in them.
+The success convention is deliberately user-defined, and the prelude
+already offers two. `::` uses plain markless `exec`, so both sides must be
+exactly consumed (`examples/proofnets/mll.sg` uses it). `::*` puts the
+test under `*`, so it is consulted without being consumed
+(`examples/naive_nat.sg` uses it). The fixed, trusted part is only the
+base observations `==`/`~=`; every checking macro must bottom out in them.
 
 ### Common Patterns for Writing Stellogen
 
@@ -417,8 +423,7 @@ stellogen/
 │   │   └── stellogen_parsing.ml # Parser integration and imports
 │   ├── eval/                 # Evaluation and execution
 │   │   ├── evaluator.ml         # Main expression evaluator
-│   │   ├── executor.ml          # Star fusion execution engine
-│   │   └── constellation_eval.ml # Constellation evaluation helpers
+│   │   └── executor.ml          # Star fusion execution engine
 │   ├── output/               # Display and visualization
 │   │   ├── terminal.ml          # Terminal formatting and error display
 │   │   ├── pretty.ml            # Pretty-printing for constellations
@@ -434,10 +439,9 @@ stellogen/
 ├── examples/                 # Example programs (.sg files)
 │   ├── hello.sg                 # Hello world
 │   ├── naive_nat.sg             # Natural numbers
-│   ├── syntax.sg                # Canonical syntax reference
 │   ├── milkyway/                # The prelude (the :: type-assertion macro)
 │   ├── lambda/                  # Lambda calculus examples
-│   ├── prolog/                  # Logic programming examples
+│   ├── relational/              # Logic programming examples
 │   ├── proofnets/               # MLL proof nets (correctness as tests)
 │   ├── states/                  # State machine examples
 │   └── ...

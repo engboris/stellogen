@@ -56,7 +56,7 @@ This will create:
 ```bash
 # Create a deploy directory
 mkdir -p web_deploy
-cp _build/default/web/playground.bc.js web_deploy/playground.js
+cp -f _build/default/web/playground.bc.js web_deploy/playground.js
 cp web/index.html web_deploy/
 cp web/worker.js web_deploy/
 cp web/examples.js web_deploy/
@@ -107,7 +107,7 @@ After modifying `web_interface.ml` or `playground.ml`:
 dune build web/playground.bc.js
 
 # Copy to deploy folder
-cp _build/default/web/playground.bc.js web_deploy/playground.js
+cp -f _build/default/web/playground.bc.js web_deploy/playground.js
 
 # Reload browser (hard refresh: Ctrl+Shift+R)
 ```
