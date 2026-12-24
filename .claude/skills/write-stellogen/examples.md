@@ -1,22 +1,43 @@
 # Canonical Stellogen Examples
 
-Read these files for reference patterns before writing code.
+Read the closest file before writing code. Paths are relative to the
+repository root. All of them pass `sgen eval` unless noted.
 
-## Proof Structures (MLL)
+## First steps
 
-- **`examples/proofnets/mll.sg`** — Multiplicative linear logic proof-structures. Axioms as binary positive stars, cuts as binary negative stars. Tensor/par use list-based addressing (`[l|X]`, `[r|X]`). Includes cut-elimination via execution and galaxy-based type checking with `spec` and linear assertion (`*{...}`).
-- **`examples/proofnets/fomll.sg`** — Simplified first-order MLL with only axioms (`[+a +b]`) and cuts (`[-a -b]`). Shows how cut-elimination yields graph rewiring.
+- **`examples/hello.sg`**: one fusion between a positive and a negative ray.
+- **`examples/macros.sg`**: macros as textual rewrites, macros calling macros, a macro expanding to a declaration.
+- **`test/syntax/*.sg`**: one small file per feature (lists, strings, records, galaxies and `forall`, `~=`, definitions with several stars, reactive rules consumed by their first use).
 
-## Linear Lambda Calculus
+## Relations and rules
 
-- **`examples/lambda/linear_lambda.sg`** — Lambda terms encoded as MLL proof-net-style constellations. Identity function, application (id id, id x), and linear type specification via galaxies.
+- **`examples/relational/arithmetic.sg`**: addition and subtraction on unary numbers as catalyst rules, with parametric queries that run forwards and backwards.
+- **`examples/relational/joins.sg`**: facts as a catalyst, a query with several negative rays (a join), a rule with one positive head.
+- **`examples/relational/constraints.sg`**: `|| (!= X Y)` to drop bindings that make two variables equal.
 
-## State Machines
+## State machines
 
-- **`examples/states/nfa.sg`** — Non-deterministic finite automata. Uses parameterised definitions (`(def (initial Q) ...)`, `(def (accept Q) ...)`, `(def (if read C1 on Q1 then Q2) ...)`). Input words typed with `spec`. Cleanup pattern with `(def kill (-a _ _))`.
-- **`examples/states/npda.sg`** — Non-deterministic pushdown automata. Extends NFA with auxiliary stack. Adds `push` and stack-matching transitions.
-- **`examples/states/turing.sg`** — Full Turing machine with tape representation `(+m State LeftTape CurrentSymbol RightTape)`. Head movement via cons list manipulation. Parameterised transitions for readability.
+- **`examples/states/nfa.sg`**: non-deterministic finite automaton. Parametric definitions for the transition table, input words typed with `spec` and `::*`, a `kill` stage absorbing runs that did not accept.
+- **`examples/states/npda.sg`**: pushdown automaton: the same with one stack in the configuration.
+- **`examples/states/turing.sg`**: Turing machine, the tape as two lists around the head.
 
-## Prelude
+## Circuits and bits
 
-- **`examples/milkyway/prelude.sg`** — Standard macros: `::` (type assertion; its expansion carries `§`, putting every call site in the check phase).
+- **`examples/circuits.sg`**: boolean circuits as nets of reactive gates, truth tables as catalysts, `!X` guards so that a gate waits for its inputs.
+- **`examples/binary4.sg`**: 4-bit numbers as constellations of bit facts, bitwise functions built from parametric definitions and staged `exec`, checked with `::`.
+
+## Types as tests
+
+- **`examples/naive_nat.sg`**: natural numbers typed by a recursive test, with `::*`.
+- **`examples/sumtypes.sg`**: a type as a table of cases (experimental).
+- **`examples/milkyway/prelude.sg`**: the two type assertions. `::` runs tested and test as reactive stars, `::*` puts the test under `*`. Both hide a `§`, so every call site is a check-phase item.
+
+## Proof structures and lambda calculus
+
+- **`examples/proofnets/mll.sg`**: multiplicative linear logic proof structures. Axioms as binary positive stars, cuts as binary negative stars, addresses `[l|X]` and `[r|X]` under tensor and par, cut elimination by execution, typing by one test per switching with adapters and `::`.
+- **`examples/lambda/linear_lambda.sg`**: linear lambda terms through their translation to proof structures; the linear arrow as a `spec` with two switchings.
+- **`examples/lambda/lambda.sg`**: the non-linear case, with an extra variable as a copy identifier.
+- **`examples/proofnets/mall.sg`**: additives with `|| (slice ...)` constraints (experimental).
+- **`examples/proofnets/fomll.sg`**: axioms and cuts without connectives. Its typing section currently **fails its own assertion** under `sgen eval`; do not copy it.
+
+The two lambda examples still write `@#out`. The mark is not needed: with `#out` they print the same result.

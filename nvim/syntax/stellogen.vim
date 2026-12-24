@@ -9,7 +9,7 @@ syn match sgComment ";.*$"
 syn region sgString start=/\v"/ skip=/\v\\./ end=/\v"/
 
 " Keywords
-syn keyword sgKeyword def macro macros eval slice show use use-macros exec process spec stack chain process-step object
+syn keyword sgKeyword def spec object macro show use exec forall slice
 syn keyword sgConstant ok
 
 " Phase separation: § puts a top-level expression in the check phase.
@@ -17,7 +17,7 @@ syn keyword sgConstant ok
 " same highlight to keep the phase visible at the call site.
 syn match sgPhase "§"
 syn match sgPhase "::"
-syn match sgPhase "::lin"
+syn match sgPhase "::\*"
 
 " Operators and separators
 syn match sgOperator "=="
@@ -26,7 +26,6 @@ syn match sgOperator "!="
 syn match sgOperator "||"
 syn match sgOperator "\*"
 syn match sgOperator "!\ze[A-Z_]"
-syn match sgOperator "\.\.\."
 syn match sgSeparator "[\{\}\[\]|]"
 
 " Polarity markers (+ or - before identifiers)
