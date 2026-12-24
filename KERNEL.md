@@ -367,17 +367,19 @@ circular imports are detected and rejected.
 `(macro (name X1 ... Xn) body ...)` defines a rewrite with **fixed
 arity**. Arguments must be variables. One name may carry several patterns
 of different arities; a call expands the pattern whose arity matches
-exactly. Expansion order: arguments are expanded first, substituted into
-the body, and the result is expanded again. Macros expand before
-kernel-form recognition, so a macro whose head and arity collide with a
-kernel form shadows it; do not do this.
+exactly. A call whose head names a macro but whose arity matches no
+pattern is an error, wherever it stands in the expression. Expansion
+order: arguments are expanded first, substituted into the body, and the
+result is expanded again. Macros expand before kernel-form recognition,
+so a macro whose head and arity collide with a kernel form shadows it; do
+not do this.
 
 There are no variadic patterns and no computation in patterns; the macro
-layer is spelling, not evaluation. Expansion terminates if and only if
-macro references are acyclic: a macro whose expansion mentions itself,
-directly or mutually, makes preprocessing diverge. Acyclicity is an
-obligation on the user; under it the meta language is total, and every
-file's elaboration halts (only object-level interaction may diverge).
+layer is spelling, not evaluation. A macro whose expansion reaches itself
+again, directly or mutually, would never finish expanding: preprocessing
+stops with an error once expansions are nested more than 200 deep. The
+meta language is therefore total, and every file's elaboration halts
+(only object-level interaction may diverge).
 
 ---
 

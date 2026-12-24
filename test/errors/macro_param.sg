@@ -1,0 +1,3 @@
+; Macro parameters must be variables
+(macro (bad x) (show x))
+(bad a)

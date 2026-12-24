@@ -165,6 +165,23 @@ let preprocess_with_imports (source_file : string)
   (* Phase 2: Preprocess with the macro environment *)
   Expression.preprocess_with_macro_env macro_env raw_exprs
 
+(* Preprocessing signals its errors by exception: a malformed macro
+   definition or call ([Expression.MacroError]), an import that cannot be
+   loaded ([ImportError]). Run [f] and turn these into the error of
+   [Expression.program_of_expr], so that callers report them like any
+   other error instead of letting them escape. *)
+let catch_preprocess_errors (f : unit -> ('a, expr_err * 'loc option) Result.t)
+  : ('a, expr_err * 'loc option) Result.t =
+  try f () with
+  | Expression.MacroError (e, loc) -> Error (e, loc)
+  | ImportError e -> Error (e, None)
+
+(* Preprocess (with macro imports) and convert to a program *)
+let program_with_imports (source_file : string)
+  (raw_exprs : Expression.Raw.t list) =
+  catch_preprocess_errors (fun () ->
+    preprocess_with_imports source_file raw_exprs |> Expression.program_of_expr )
+
 (* ---------------------------------------
    String-based API for Web Playground
    --------------------------------------- *)
@@ -186,3 +203,8 @@ let preprocess_without_imports (raw_exprs : Expression.Raw.t list) :
   Expression.expr Expression.loc list =
   (* Just expand macros defined in the code itself, no file imports *)
   Expression.preprocess_with_macro_env [] raw_exprs
+
+(* Preprocess (without file imports) and convert to a program *)
+let program_without_imports (raw_exprs : Expression.Raw.t list) =
+  catch_preprocess_errors (fun () ->
+    preprocess_without_imports raw_exprs |> Expression.program_of_expr )

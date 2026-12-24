@@ -13,9 +13,8 @@ let clear_output () = output_buffer := []
    filesystem, so imports are not resolved; playground examples inline
    the prelude instead. *)
 let parse_program (code : string) =
-  let raw_exprs = Stellogen_parsing.parse_from_string code in
-  let preprocessed = Stellogen_parsing.preprocess_without_imports raw_exprs in
-  Expression.program_of_expr preprocessed
+  Stellogen_parsing.parse_from_string code
+  |> Stellogen_parsing.program_without_imports
 
 let format_err err =
   match Evaluator.pp_err err with

@@ -126,3 +126,69 @@ Test multiple errors (reports first error only, no recovery):
   found 1 error(s)
   [1]
 
+
+Macro Errors
+------------
+
+Test macro call with an arity no pattern takes:
+  $ sgen run errors/macro_arity.sg
+  error: macro 'two' has no pattern taking 1 argument
+    --> errors/macro_arity.sg:3:1
+  
+      3 | (two a)
+        | ^
+    hint: 'two' is defined for 2 arguments.
+  
+  [1]
+
+Test that the arity error is found inside a term and lists every arity:
+  $ sgen run errors/macro_arity_nested.sg
+  error: macro 'pair' has no pattern taking 3 arguments
+    --> errors/macro_arity_nested.sg:4:18
+  
+      4 | (show (exec [(+f (pair a b c))]))
+        |                  ^
+    hint: 'pair' is defined for 1 or 2 arguments.
+  
+  [1]
+
+Test macro that expands to a call of itself:
+  $ sgen run errors/macro_loop.sg
+  error: macro expansion is nested more than 200 levels deep (at 'loop')
+    --> errors/macro_loop.sg:2:17
+  
+      2 | (macro (loop X) (loop X))
+        |                 ^
+    hint: A macro probably expands to a call of itself, directly or through another macro.
+  
+  [1]
+
+Test macro parameter that is not a variable:
+  $ sgen run errors/macro_param.sg
+  error: invalid macro argument: macro argument 'x' must be a variable (start with uppercase)
+    --> errors/macro_param.sg:2:13
+  
+      2 | (macro (bad x) (show x))
+        |             ^
+    hint: Macro arguments must be variables (start with uppercase).
+  
+  [1]
+
+Test that sgen preprocess reports macro errors too:
+  $ sgen preprocess errors/macro_arity.sg
+  error: macro 'two' has no pattern taking 1 argument
+    --> errors/macro_arity.sg:3:1
+  
+      3 | (two a)
+        | ^
+    hint: 'two' is defined for 2 arguments.
+  
+  [1]
+
+Import Errors
+-------------
+
+Test import of a file that does not exist (the message is not shown here
+because the path it prints is written differently on each platform):
+  $ sgen run errors/import_missing.sg 2>&1 | grep -c "failed to load file"
+  1

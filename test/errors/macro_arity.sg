@@ -1,0 +1,3 @@
+; A macro called with a number of arguments that none of its patterns takes
+(macro (two A B) (show A B))
+(two a)

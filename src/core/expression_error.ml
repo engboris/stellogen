@@ -5,6 +5,15 @@ type expr_err =
   | InvalidRaylist of string
   | InvalidDeclaration of string
   | InvalidMacroArgument of string
+  | MacroArityMismatch of
+      { name : string
+      ; given : int
+      ; expected : int list
+      }
+  | MacroExpansionTooDeep of
+      { name : string
+      ; limit : int
+      }
   | InvalidBanStructure of string
   | MisplacedStatic of string
   | MisplacedCall of string

@@ -1,0 +1,4 @@
+; The hint lists every arity the macro is defined for
+(macro (pair A) (show A))
+(macro (pair A B) (show A B))
+(show (exec [(+f (pair a b c))]))
