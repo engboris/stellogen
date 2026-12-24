@@ -1,0 +1,2 @@
+; Importing a file that does not exist
+(use "no_such_file.sg")

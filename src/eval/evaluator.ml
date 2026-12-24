@@ -327,6 +327,25 @@ let pp_err error : (string, err) Result.t =
         | InvalidMacroArgument msg ->
           ( Printf.sprintf "invalid macro argument: %s" msg
           , "Macro arguments must be variables (start with uppercase)." )
+        | MacroArityMismatch { name; given; expected } ->
+          let arguments n = if n = 1 then "argument" else "arguments" in
+          let arities =
+            match List.rev_map expected ~f:Int.to_string with
+            | [] -> "no"
+            | [ only ] -> only
+            | last :: rest ->
+              String.concat ~sep:", " (List.rev rest) ^ " or " ^ last
+          in
+          ( Printf.sprintf "macro '%s' has no pattern taking %d %s" name given
+              (arguments given)
+          , Printf.sprintf "'%s' is defined for %s %s." name arities
+              (arguments (List.last expected |> Option.value ~default:0)) )
+        | MacroExpansionTooDeep { name; limit } ->
+          ( Printf.sprintf
+              "macro expansion is nested more than %d levels deep (at '%s')"
+              limit name
+          , "A macro probably expands to a call of itself, directly or through \
+             another macro." )
         | InvalidBanStructure msg ->
           ( Printf.sprintf "invalid ban structure: %s" msg
           , "Ban expressions must use != or 'slice' with two arguments." )
@@ -572,10 +591,7 @@ let rec eval_sgen_expr ?(trace_cfg : Tracer.trace_config option = None)
         Sedlexing.set_position lexbuf (create_start_pos filename);
         Stellogen_parsing.parse_with_error filename lexbuf )
     in
-    let preprocessed =
-      Stellogen_parsing.preprocess_with_imports filename expr
-    in
-    match Expression.program_of_expr preprocessed with
+    match Stellogen_parsing.program_with_imports filename expr with
     | Ok program ->
       (* Imports inherit the phase: the imported file's items
          self-classify under the active phase *)

@@ -17,10 +17,7 @@ let print_err error =
 
 let with_program input_file f =
   let expr = parse input_file in
-  let preprocessed =
-    Stellogen_parsing.preprocess_with_imports input_file expr
-  in
-  match Expression.program_of_expr preprocessed with
+  match Stellogen_parsing.program_with_imports input_file expr with
   | Ok program -> f program
   | Error (expr_error, loc) ->
     print_err (ExprError (expr_error, loc, []));
@@ -60,12 +57,17 @@ let trace input_file =
 
 let preprocess_only input_file =
   let expr = parse input_file in
-  let preprocessed =
-    Stellogen_parsing.preprocess_with_imports input_file expr
-  in
-  preprocessed
-  |> List.map ~f:(fun e -> Expression.to_string e.Expression.content)
-  |> String.concat ~sep:"\n" |> Stdlib.print_endline
+  match
+    Stellogen_parsing.catch_preprocess_errors (fun () ->
+      Ok (Stellogen_parsing.preprocess_with_imports input_file expr) )
+  with
+  | Ok preprocessed ->
+    preprocessed
+    |> List.map ~f:(fun e -> Expression.to_string e.Expression.content)
+    |> String.concat ~sep:"\n" |> Stdlib.print_endline
+  | Error (expr_error, loc) ->
+    print_err (ExprError (expr_error, loc, []));
+    Stdlib.exit 1
 
 let input_file_arg =
   let doc = "Input file to process." in

@@ -215,18 +215,30 @@ let rec set_loc_deep (loc : source_location option) (e : expr loc) : expr loc =
     { content = List (List.map subexprs ~f:(set_loc_deep loc)); loc }
   | Symbol _ | Var _ -> { e with loc }
 
-(* Expand a single matched macro: substitute params and recursively expand *)
+(* Expansion can fail to finish: a macro whose body reaches the macro again
+   (directly, through another macro, or through a macro name received as
+   an argument) is unfolded forever, and nothing in the macro language can
+   stop it. This limit on nested expansions turns that into an error.
+   Legitimate nesting is the height of a tower of macros, far below it. *)
+let max_macro_depth = 200
+
+(* Expand a single matched macro: substitute params and recursively expand.
+   The arguments are expanded where the call stands, the body one level
+   deeper, hence the two expansion functions. *)
 let expand_matched_macro
   (macro_env : (string * (string list * expr loc list)) list)
-  (expand_fn :
-    (string * (string list * expr loc list)) list -> expr loc -> expr loc list
-    ) (formal_params : string list) (body : expr loc list)
+  ~(expand_args :
+     (string * (string list * expr loc list)) list -> expr loc -> expr loc list
+     )
+  ~(expand_body :
+     (string * (string list * expr loc list)) list -> expr loc -> expr loc list
+     ) (formal_params : string list) (body : expr loc list)
   (call_args : expr loc list) (call_loc : source_location option) :
   expr loc list =
   (* First, recursively expand macros in the arguments *)
   let expanded_args =
     List.map call_args ~f:(fun arg ->
-      match expand_fn macro_env arg with
+      match expand_args macro_env arg with
       | [ single ] -> single
       | multiple -> { content = List multiple; loc = arg.loc } )
   in
@@ -235,7 +247,7 @@ let expand_matched_macro
   (* Apply substitution to body *)
   let substituted = List.map body ~f:(apply_substitution subst_pairs) in
   (* Recursively expand macros in the substituted body *)
-  let expanded = List.concat_map substituted ~f:(expand_fn macro_env) in
+  let expanded = List.concat_map substituted ~f:(expand_body macro_env) in
   (* Attach the call site location to every node of the expansion *)
   List.map expanded ~f:(set_loc_deep call_loc)
 
@@ -254,8 +266,9 @@ let expand_args_in_list
    Main Macro Expansion
    --------------------------------------- *)
 
-(* Recursively expand macros in an expression *)
-let rec expand_macros_in_expr
+(* Recursively expand macros in an expression. [depth] counts the macro
+   expansions the expression is nested in. *)
+let rec expand_macros_in_expr ~(depth : int)
   (macro_env : (string * (string list * expr loc list)) list) (expr : expr loc)
   : expr loc list =
   match expr.content with
@@ -283,12 +296,33 @@ let rec expand_macros_in_expr
     let arg_count = List.length call_args in
     match find_matching_pattern all_patterns arg_count with
     | Some (formal_params, body) ->
-      expand_matched_macro macro_env expand_macros_in_expr formal_params body
-        call_args expr.loc
+      if depth >= max_macro_depth then
+        raise
+          (MacroError
+             ( MacroExpansionTooDeep
+                 { name = macro_name; limit = max_macro_depth }
+             , expr.loc ) );
+      expand_matched_macro macro_env
+        ~expand_args:(expand_macros_in_expr ~depth)
+        ~expand_body:(expand_macros_in_expr ~depth:(depth + 1))
+        formal_params body call_args expr.loc
+    | None when not (List.is_empty all_patterns) ->
+      (* The head names a macro but no pattern has this many parameters.
+         Left alone, the call would stay in the program as an ordinary term
+         and do nothing: a mistyped type assertion would check nothing. *)
+      let expected =
+        List.map all_patterns ~f:(fun (_, (params, _)) -> List.length params)
+        |> List.dedup_and_sort ~compare:Int.compare
+      in
+      raise
+        (MacroError
+           ( MacroArityMismatch
+               { name = macro_name; given = arg_count; expected }
+           , expr.loc ) )
     | None ->
       (* Not a macro - recursively expand in sub-expressions *)
       let expanded_subexprs =
-        expand_args_in_list macro_env expand_macros_in_expr call_args
+        expand_args_in_list macro_env (expand_macros_in_expr ~depth) call_args
       in
       [ { expr with
           content =
@@ -300,7 +334,7 @@ let rec expand_macros_in_expr
   (* Regular list - recursively expand in sub-expressions *)
   | List subexprs ->
     let expanded_subexprs =
-      expand_args_in_list macro_env expand_macros_in_expr subexprs
+      expand_args_in_list macro_env (expand_macros_in_expr ~depth) subexprs
     in
     [ { expr with content = List expanded_subexprs } ]
   (* Atoms - no expansion needed *)
@@ -340,7 +374,7 @@ let unfold_decl_def (macro_env : (string * (string list * expr loc list)) list)
       | _ -> acc )
   in
   (* Second pass: expand macros recursively *)
-  List.concat_map exprs ~f:(expand_macros_in_expr env)
+  List.concat_map exprs ~f:(expand_macros_in_expr ~depth:0 env)
 
 (* ---------------------------------------
    Macro Import Mechanism
