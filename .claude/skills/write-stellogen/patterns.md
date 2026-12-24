@@ -1,271 +1,436 @@
 # Stellogen Core Patterns & Mechanics
 
+Every `stellogen` block in this file is a complete program that passes
+`sgen eval`. Blocks that import the prelude assume the file sits in
+`examples/`.
+
 ## Syntax Quick Reference
 
-```stellogen
-; Comments (single line)
-;  Multi-line comments
+```text
+; Comments run to the end of the line
 
 ; Terms
-X Y Z              ; Variables (uppercase, local to each star)
-a bob 0            ; Constants (lowercase/digits)
+X Y Result         ; Variables (uppercase start, local to each star)
+_                  ; Anonymous variable
+a bob 0            ; Constants (lowercase or digits)
 (f X a)            ; Function application
-(+f X)             ; Positive polarity (provides)
-(-f X)             ; Negative polarity (requests)
+(+f X)             ; Positive ray (provides)
+(-f X)             ; Negative ray (requests)
+(f X)              ; Neutral ray (does not interact)
+!X                 ; Ground guard: the ray waits until X is ground
 
 ; Structures
-[ray1 ray2 ...]    ; Star (block of rays)
-{ star1 star2 }    ; Constellation (group of stars)
-@[...]             ; Focused star (state — REQUIRED for execution targets)
-@{...}             ; Focus all stars in constellation
-*[...]             ; Linear star (consumable — used at most once)
-*{...}             ; Mark every star in constellation consumable
+[ray1 ray2 ...]    ; Star, reactive by default
+{ star1 star2 }    ; Constellation
+*[...]             ; Catalyst star: reusable, passive, dropped from the result
+*{...}             ; Every star of the constellation is a catalyst
+[rays || (!= X Y)] ; Star with an inequality constraint
 
-; Definitions & calls
-(def name value)          ; Definition
-(def (name A B) value)    ; Parameterised definition
-#name                     ; Call/reference
-#(name a b)               ; Call parameterised definition
-@#name                    ; Call and focus
+; Definitions and calls
+(def name value)          ; Definition (run phase unless marked with §)
+(def name star1 star2)    ; Several stars: one constellation, braces optional
+(def (name A B) value)    ; Parametric definition
+(object name value)       ; Definition visible to both phases
+(spec name value)         ; Definition in the check phase only
+(spec name {t1} {t2})     ; Several constellations: a galaxy (one test each)
+#name                     ; Call
+#(name a b)               ; Call of a parametric definition
+*#name                    ; Call, marked as a catalyst
 
 ; Execution
-(exec actions @states)    ; actions reusable by default
-(exec *actions @states)   ; * marks actions consumable (used at most once)
-(exec c3 (exec c2 c1))    ; Chain: exec c2 on c1, then c3 on the result
+(exec c1 c2 ...)          ; All arguments interact until nothing can react
+(exec c2 (exec c1 base))  ; Stages: nest them
 
-; Testing & display
-(show expr)               ; Display result
-(== e1 e2)                ; Assert syntactic equality
-(~= r1 r2)                ; Check unifiability (polarity is ignored)
+; Observations
+(show expr)               ; Display
+(== e1 e2)                ; Assert equality (ignores the * mark)
+(~= r1 r2)                ; Assert unifiability (ignores polarity and guards)
+(forall G X body)         ; Evaluate body once per member of galaxy G
 
-; Syntactic sugar
-[a b c]                   ; Cons list: (%cons a (%cons b (%cons c %nil)))
-[a|Tail]                  ; Cons with tail variable
+; Lists (inside a term only)
+[a b c]                   ; (%cons a (%cons b (%cons c %nil)))
+[a|Tail]                  ; Head and tail
+[]                        ; Empty list
 
-; Constraints
-[rays... || (!= X Y)]    ; Inequality constraint on star
+; Phases
+§expr                     ; Top-level expression in the check phase
 
-; Types (galaxy-based)
-(spec typename { tests }) ; Define type as galaxy of tests
-(:: value typename)       ; Assert value passes all tests (needs prelude)
-(forall Galaxy G body)    ; Iterate over galaxy entries
+; Macros (fixed arity; a name may have several arities)
+(macro (name A B) expansion)
 
-; Phases (two superposed programs per file)
-§expr                     ; Top-level expression in the check phase (sgen check)
-                          ; Unmarked top-level expressions: run phase (sgen run)
-(object name value)       ; Definition shared by both phases
-
-; Macros
-(macro (pattern) (expansion))
-(macro (pattern A B ...) (expansion using A B ...))
-
-; Imports
-(use "path.sg")           ; Import definitions and macros
+; Imports (path relative to the importing file)
+(use "path.sg")
 ```
 
 ## Fundamental Mechanics
 
-### Star Fusion
+### Star fusion
 
-When two stars have **compatible rays** (opposite polarity + unifiable terms):
-1. Compatible rays are **consumed** (disappear)
-2. The **unifying substitution** applies to all remaining rays
-3. The two stars **merge** into one
+When two stars have **compatible rays** (opposite polarity, unifiable
+terms):
 
-```
-Star 1: [(+f X) (result X)]
-Star 2: @[(-f hello)]
-
-Fusion: (+f X) matches (-f hello) with {X := hello}
-Result: [(result hello)]
-```
-
-### Execution Model
-
-- **Action stars** (no `@`): rules, duplicated as needed during `exec`
-- **State stars** (`@`): data being transformed, consumed during execution
-- Execution = repeated fusion until **saturation** (no more interactions possible)
-- Result = remaining constellation after saturation
-
-### Chaining execs
-
-There is no staging form: nest `exec` instead. `(exec c3 (exec c2 c1))`
-means:
-1. Execute c1 → result r1
-2. Execute c2 against r1 → result r2
-3. Execute c3 against r2 → final result
-
-Long pipelines read better as a chain of named steps, each `exec`ing
-against the previous one:
+1. the two rays disappear;
+2. the unifying substitution applies to the remaining rays of both stars;
+3. the two stars merge into one.
 
 ```stellogen
-(def s1 (exec #c2 #c1))
-(def s2 (exec #c3 #s1))
+(def greeter [(+hello X) (hello X)])
+(show (exec #greeter [(-hello world)]))   ; (hello world)
 ```
 
-## Paradigm Patterns
+### Reactive stars and catalysts
 
-### Pattern: State Machines (Automata Hierarchy)
+- **Reactive** (no mark): exists once, consumed when it fuses. This is
+  what is being computed: the data, the query, the net.
+- **Catalyst** (`*`): copied fresh at each use, never reacts on its own or
+  with another catalyst, and is dropped from the result. This is how it is
+  computed: rules, facts, tables, tests.
 
-All automata share the same core idea: a state term consumed (-) and produced (+) at each step, with input read from a cons list. The complexity grows by adding **stacks** (also cons lists).
-
-**Finite automaton (NFA)** — state + input consumption:
-```stellogen
-; State term: (+a InputWord CurrentState)
-(def (initial Q) [(-i W) (+a W Q)])
-(def (accept Q) [(-a [] Q) accept])
-(def (if read C on Q1 then Q2) [(-a [C|W] Q1) (+a W Q2)])
-```
-
-**Pushdown automaton (NPDA)** — adds an auxiliary stack:
-```stellogen
-; State term: (+a InputWord Stack CurrentState)
-(def (initial Q) [(-i W) (+a W [] Q)])
-(def (accept Q) [(-a [] [] Q) accept])
-(def (if read C on Q1 then Q2 and push D) [(-a [C|W] S Q1) (+a W [D|S] Q2)])
-(def (if read C with D on Q1 then Q2) [(-a [C|W] [D|S] Q1) (+a W S Q2)])
-(def (if on Q1 then Q2) [(-a W S Q1) (+a W S Q2)])
-```
-
-**Turing machine** — two stacks simulate a tape (left of head + right of head):
-```stellogen
-; State term: (+m State LeftTape CurrentSymbol RightTape)
-; Moving right = push current onto left, pop from right
-; Moving left  = push current onto right, pop from left
-(def (initial Q) {
-  [(-i [C|W]) (+m Q [e e] C W)]
-  [(-i [])    (+m Q e e e)]})
-(def (accept Q) [(-m qa L e R) accept])
-(def (if C on Q1 then Q2 , write D , right)
-  [(-m Q1 L C [N|R]) (+m Q2 [D|L] N R)])
-(def (if C on Q1 then Q2 , write D , left)
-  [(-m Q1 [N|L] C R) (+m Q2 L N [D|R])])
-```
-
-**General principle**: a state machine is a state term with an arbitrary number of cons-list stacks. Each stack supports push (`[D|S]` on output), pop (`[D|S]` on input), and passthrough (`S`). The specific automaton class is determined by how many stacks you use and how you constrain them:
-
-| Stacks | Model |
-|--------|-------|
-| 0 extra | Finite automaton (NFA) — input is the only "stack", strictly consumed |
-| 1 extra | Pushdown automaton (NPDA) |
-| 2 (as tape) | Turing machine — left + right of head |
-| n | Multi-tape TM, custom machines |
-
-You can freely define new machine models by adding more stacks to the state term and writing parameterised transitions for them.
-
-### Pattern: Logic / Relations
-Facts as positive rays, queries as focused negative rays:
-```stellogen
-(def facts { [(+rel a b)] [(+rel b c)] })
-(def query @[(-rel a X) (result X)])
-(show (exec #facts #query))
-```
-
-### Pattern: Recursive Computation
-Base case as positive, recursive case links negative to positive:
 ```stellogen
 (def add {
   [(+add 0 Y Y)]
   [(-add X Y Z) (+add (s X) Y (s Z))]})
+(def query [(-add (s (s 0)) (s (s 0)) R) R])
+
+; add is a catalyst: each recursive step takes a fresh copy of the rule
+(show (exec *#add #query))                ; (s (s (s (s 0))))
+(== (exec *#add #query) (s (s (s (s 0)))))
 ```
 
-### Pattern: Proof Structures (MLL)
+Without the `*`, the rule is consumed by its first use and the result is a
+stuck query next to a partial rule. With `*` on both, nothing reacts and
+the result is `{}`.
 
-MLL proof-structures are graphs with axiom links, cuts, tensor (⊗), and par (⅋) connectives. They are encoded as constellations where **addresses** track the path from a conclusion to an atom through connectives.
+### What execution does
 
-**Addresses**: each atom gets an address `c(path)` where `c` is the conclusion vertex it is reachable from, and `path` is a sequence of `l`/`r` directions recording the path through par/tensor nodes. In Stellogen, this is a cons list: `c([l|[r|X]])` means "go left then right from conclusion `c`". A direct atom has address `c(X)`.
+- A reactive ray fuses with a dual ray of another reactive star, of a
+  catalyst, or of its own star (an internal cut).
+- When a reactive ray has several partners among catalysts, execution
+  branches and keeps one star per partner.
+- It stops at **saturation**, when no fusion is possible. The result is
+  the remaining reactive stars.
+- A constellation without catalysts always terminates. Divergence needs a
+  catalyst that keeps feeding a computation.
 
-**Axioms** — binary positive stars linking two atoms by their addresses:
 ```stellogen
-; Axiom between atoms with addresses from conclusions 1 and 2
-[(+1 X) (+2 X)]
+; branching over a catalyst: one result per fact
+(show (exec *{[(+n 1)] [(+n 2)]} [(-n X) (got X)]))
+; { [(got 1)] [(got 2)] }
 
-; Axiom above a par (conclusion 7), left and right paths
-[(+7 [l|X]) (+7 [r|X])]
+; a query with no matching fact is left as it is
+(show (exec *[(+parent tom bob)] [(-parent ann Z) (result Z)]))
+; [(-parent ann Z) (result Z)]
 
-; Axiom with left path to tensor (conclusion 8)
-[(+3 X) (+8 [l|X])]
+; everything consumed: the empty constellation
+(== (exec [(+f a)] [(-f a)]) {})
 ```
 
-**Cuts** — binary negative stars connecting two conclusions:
+Do not let several reactive stars compete for the same reactive star: one
+of them wins, and which one depends on the order of the stars. Make the
+shared star a catalyst.
+
+### Ground guards
+
+`!X` blocks its ray until the guarded position is ground. A gate can then
+wait for its inputs instead of querying its truth table relationally.
+
 ```stellogen
-[-7 -8]             ; First-order MLL (no connectives)
-[(-7 X) (-8 X)]    ; Full MLL (with connectives, addresses flow through)
+(def table *{ [(+not 1 0)] [(+not 0 1)] })
+
+; the lookup waits until X has a value
+(def gate [(-in X) (-not !X R) (out R)])
+
+(== (exec #gate (+in 1) #table) (out 0))
 ```
 
-**Cut-elimination** = stellar execution. When a par/tensor cut is eliminated, the cut star duplicates into two cuts connecting the left and right subpaths respectively, because `[l|X]` unifies with `[l|X]` and `[r|X]` with `[r|X]`.
+### Stages
 
-**Type checking (tests)** encodes correctness criteria. Par and tensor produce different test shapes:
-
-- **Tensor** test — both premises consumed in a single star:
-  `[(-u X) (-w X) (+v X)]`
-
-- **Par** test — two switching variants (one premise active, one absorbed):
-  - Left:  `[(-u X) (+v X)]` + `[(-w X)]`
-  - Right: `[(-u X)]` + `[(-w X) (+v X)]`
-
-- **Conclusion** test: `[(-v X) ok]` or `[(-v X) +concl]` with `[-concl ok]`
-
-### Pattern: Linear Lambda Calculus (via MLL Proof Nets)
-
-Linear lambda terms are encoded as MLL proof nets. Each lambda term translates to a constellation of axiom stars with addresses. The key is the **Curry-Howard correspondence**: a linear function `A ⊸ B` corresponds to `A^⊥ ⅋ B` in MLL.
-
-**Translation of terms** — each term becomes axiom stars where addresses encode the binding structure:
-
-- **Variable** `x`: a single axiom linking the variable's binding site to the function output.
-- **Abstraction** `λx.M`: introduces a par (⅋) — the bound variable goes left (`[l|X]`), the body goes right (`[r|X]`), both under the same conclusion.
-- **Application** `(M N)`: introduces a tensor (⊗) / cut — the function goes left, the argument goes right, and a cut connects them.
-
-**Identity function** `λx.x` — one axiom above a par:
 ```stellogen
-; Two addresses from same conclusion (par): left = bound var, right = body
+(def s0 (+n0 0))
+(def s1 (exec [(-n0 X) (+n1 (s X))] #s0))
+(def s2 (exec [(-n1 X) (+n2 (s X))] #s1))
+(== #s2 (+n2 (s (s 0))))
+```
+
+Naming the steps is only for readability; `(exec c2 (exec c1 base))` is
+the same thing.
+
+### Phases
+
+```stellogen
+(object add {
+  [(+add 0 Y Y)]
+  [(-add X Y Z) (+add (s X) Y (s Z))]})
+
+; check phase: skipped by sgen run
+(spec nat {
+  [(-nat 0) ok]
+  [(-nat (s N)) (+nat N)]})
+§(== (exec *#add [(-add (s 0) (s 0) R) R]) (s (s 0)))
+
+; run phase: skipped by sgen check
+(show (exec *#add [(-add (s (s 0)) (s (s 0)) R) R]))
+```
+
+| kind | `sgen check` | `sgen run` |
+|---|---|---|
+| `(object x ...)` | visible | visible |
+| `(spec x ...)` | evaluated | skipped |
+| `§expr` | evaluated | skipped |
+| unmarked expression | skipped | evaluated |
+
+`sgen eval` runs the check phase, then the run phase if it passed.
+
+### Macros
+
+A macro is a textual rewrite done before anything is evaluated. The
+pattern has a fixed number of variables; a name may have several patterns
+with different arities.
+
+```stellogen
+(macro (double X) (add X X))
+(macro (triple X) (add X (double X)))
+(show (triple 5))                         ; (add 5 (add 5 5))
+
+; a macro can expand to a whole declaration
+(macro (deftype Name Body) (def Name Body))
+(deftype unit [-unit ok])
+(show #unit)
+```
+
+Calling a macro with a number of arguments none of its patterns takes is
+an error. So is a macro whose expansion keeps reaching itself.
+
+## Paradigm Patterns
+
+### Pattern: facts, rules and queries
+
+Facts are positive rays. A rule has **one positive head** and negative
+premises. A query is a reactive star with negative rays. Facts and rules
+are catalysts.
+
+```stellogen
+(def facts {
+  [(+parent tom bob)]
+  [(+parent bob ann)]})
+
+(def rules {
+  [(+grandparent X Z) (-parent X Y) (-parent Y Z)]})
+
+(show (exec *#facts *#rules [(-grandparent tom Z) (result Z)]))
+; (result ann)
+
+; a join needs no rule: several negative rays in the query
+(show (exec *#facts [(-parent tom Y) (-parent Y Z) (grandchild Z)]))
+; (grandchild ann)
+```
+
+A relation that recurses with no argument getting more concrete (graph
+reachability with a free endpoint, for instance) does not terminate under
+saturation.
+
+### Pattern: inequality constraints
+
+```stellogen
+(def numbers { [(+num 1)] [(+num 2)] [(+num 3)] })
+
+; every ordered pair of distinct numbers
+(show (exec *#numbers [(-num X) (-num Y) (pair X Y) || (!= X Y)]))
+```
+
+### Pattern: recursive computation
+
+Base case positive, recursive case from negative to positive, the whole
+set a catalyst. Relations run in any direction because unification does
+not care which argument is the output.
+
+```stellogen
+(def add {
+  [(+add 0 Y Y)]
+  [(-add X Y Z) (+add (s X) Y (s Z))]})
+
+(def (add_query X Y R) [(-add X Y R) (result X + Y = R)])
+
+(show (exec *#add #(add_query (s (s 0)) (s (s 0)) R)))   ; 2 + 2 = ?
+(show (exec *#add #(add_query (s (s 0)) R (s (s (s (s 0)))))))  ; 2 + ? = 4
+```
+
+### Pattern: state machines
+
+A configuration is one reactive star; each transition consumes it (`-`)
+and produces the next one (`+`). The input is a cons list. The machine is
+a catalyst.
+
+```stellogen
+(def (initial Q) [(-i W) (+a W Q)])
+(def (accept Q) [(-a [] Q) accept])
+(def (if read C on Q1 then Q2) [(-a [C|W] Q1) (+a W Q2)])
+
+; automaton accepting words ending with 00
+(def a {
+  #(initial q0)
+  #(accept q2)
+  #(if read 0 on q0 then q0)
+  #(if read 0 on q0 then q1)
+  #(if read 1 on q0 then q0)
+  #(if read 0 on q1 then q2)})
+
+; runs that did not reach acceptance leave a stuck configuration:
+; a last stage absorbs them
+(def kill (-a _ _))
+
+(show (exec (exec (+i [0 0 0]) *#a) *#kill))   ; accept
+(show (exec (exec (+i [0 1 0]) *#a) *#kill))   ; {}
+```
+
+More stacks in the configuration give stronger machines:
+
+| Configuration | Model | Example |
+|---|---|---|
+| `(a Word State)` | finite automaton | `examples/states/nfa.sg` |
+| `(a Word Stack State)` | pushdown automaton | `examples/states/npda.sg` |
+| `(m State Left Head Right)` | Turing machine | `examples/states/turing.sg` |
+
+Push is `[D|S]` on the output side, pop is `[D|S]` on the input side.
+
+### Pattern: circuits
+
+A circuit is a net of reactive gates: each gate fires once, each wire is
+a pair of dual rays. The truth tables are catalysts and every lookup is
+guarded.
+
+```stellogen
+(def semantics {
+  [(+not 1 0)] [(+not 0 1)]
+  [(+and 1 V V)] [(+and 0 V 0)]})
+
+; (and A (not A)), constant 0
+(def contradiction {
+  [(-c0 X) (+c1 X) (+c2 X)]
+  [(-c1 X) (-not !X R) (+c3 R)]
+  [(-c3 X) (-c2 Y) (-and !X !Y R) (+c4 R)]
+  [(-c4 R) R]})
+
+(== (exec #contradiction (+c0 1) *#semantics) 0)
+(== (exec #contradiction (+c0 0) *#semantics) 0)
+```
+
+### Pattern: records
+
+A record is a constellation of fields; access is a query against it.
+
+```stellogen
+(def point {
+  [(+field x) 1]
+  [(+field y) 2]})
+
+(def (get G F) (exec *#G [(-field F)]))
+
+(== #(get point y) 2)
+```
+
+### Pattern: types as tests
+
+A type is a set of tests. An object has the type when its interaction
+with each test leaves exactly `ok`. The judgment is a user macro; the
+prelude provides `::*` (test as a catalyst) and `::` (test consumed).
+
+```stellogen
+(use "milkyway/prelude.sg")
+
+(spec nat {
+  [(-nat 0) ok]
+  [(-nat (s N)) (+nat N)]})
+
+(object two (+nat (s (s 0))))
+(::* two nat)
+
+; a table of cases: one constellation, braces optional
+(spec direction [-north ok] [-south ok] [-west ok] [-east ok])
+(object n +north)
+(::* n direction)
+
+; the run program uses the checked object
+(show (exec #two [(-nat X) (+nat (s X))]))
+```
+
+Several constellations after the name make a **galaxy**: the object must
+pass each of them separately. Several bare stars make one constellation.
+
+When a check fails, `sgen check` prints the expected and the actual
+result and exits with a non-zero status. A check can also fail to
+terminate: keep tested objects ground when the test is recursive.
+
+### Pattern: proof structures (MLL)
+
+`examples/proofnets/mll.sg` is the reference; read it before writing one.
+
+- An **axiom** is a binary positive star linking two addresses:
+  `[(+1 X) (+2 X)]`.
+- Under a connective, an atom is addressed by its path from the
+  conclusion: `[l|X]` for the left premise, `[r|X]` for the right one.
+- A **cut** is a binary negative star: `[(-7 X) (-8 X)]`.
+- **Cut elimination is execution** of the whole structure, with no
+  catalyst: every star is used exactly once.
+
+```stellogen
+; axiom above a par, two axioms around a tensor, and a cut between them
+(def x {
+  [(+(⅋ 1 2) [l|X]) (+(⅋ 1 2) [r|X])]
+  [(+3 X) (+(⊗ 4 5) [l|X])]
+  [(+(⊗ 4 5) [r|X]) (+6 X)]
+  [(-(⅋ 1 2) X) (-(⊗ 4 5) X)]})
+
+(~= (exec #x) [(+3 X) (+6 X)])
+```
+
+Typing a structure follows three steps, all in that file: a `spec` with
+one test per switching, an **adapter** that renames the structure's
+addresses to the variables the tests use, and `::` on the adapted
+structure. The check in that file is a demonstration, not a complete
+correctness criterion: do not claim more for it than the file does.
+
+### Pattern: linear lambda calculus
+
+`examples/lambda/linear_lambda.sg` encodes lambda terms as proof
+structures: a variable is an axiom, an abstraction is a par binding it,
+an application is a cut between the function and a tensor of argument
+and output.
+
+```stellogen
+; identity function \x -> x: one axiom above a par
 (def id [(+id [l|X]) (+id [r|X])])
-```
 
-**Application** `(M N)` — a linker with a cut between function and argument:
-```stellogen
-; Argument term (e.g. another id, or a variable)
-(def id_arg [(ida [l|X]) (+arg [l r|X])])
+; a variable x used as the argument
+(def x_arg [(x X) (+arg [l X])])
 
-; Cut connecting function to argument, with focused output
-(def linker [
-  [(-id X) (-arg X)]
-  @[(+arg [r|X]) (out X)]])
+(def cut [(-id X) (-arg X)])
+(def out [(+arg [r|X]) (out X)])
 
-(show (exec #id #id_arg #linker))
-```
-
-**Linear types** as galaxy-based specs — `A ⊸ A` is `A^⊥ ⅋ A`, tested with par switchings:
-```stellogen
-(spec (larrow a a)
-  {[+test1 [
-    [(-x X) (+parxy X)]    ; left switching: x active
-    [(-y X)]
-    @[(-parxy X) ok]]]}
-  {[+test2 [
-    [(-x X)]
-    [(-y X) (+parxy X)]    ; right switching: y active
-    @[(-parxy X) ok]]]})
-
-; Adapt proof-net conclusions to type variable names
-(def adapter {
-  [(-id [l|X]) (+x X)]     ; left of par = bound variable
-  [(-id [r|X]) (+y X)]})   ; right of par = body/output
-```
-
-See `examples/lambda/linear_lambda.sg` and `examples/proofnets/mll.sg` for complete examples.
-
-### Pattern: Type Checking
-Types are galaxies (collections of constellations) of interactive tests.
-`::` hides a `§` in its expansion, so assertions live in the check phase:
-verified by `sgen check`, skipped by `sgen run`.
-```stellogen
-§(spec typename { test1 test2 ... })  ; type only used for checking
-(object val ...)      ; value used by both the checks and the run program
-(:: val typename)     ; Passes if every test yields ok (check phase)
+; application (id x)
+(show (exec *#id *#x_arg *#cut #out))
 ```
 
 ## Cleaning Results
 
-- `(def kill (-unwanted _ _))` — absorb leftover rays after execution
-- `(exec #kill (exec ...))` — chain a cleanup step
+Stuck stars are both the main nuisance and the only error report, so
+remove them deliberately, as a last stage:
+
+- `(def kill (-a _ _))` is a star that absorbs any leftover `+a` ray of
+  that arity;
+- `(exec (exec ...) *#kill)` applies it to the result of the computation.
+
+## Debugging
+
+- **Stuck star in the result**: a ray found no partner. Check the
+  polarity, the arity, and whether a `!X` guard is still waiting.
+- **Rule used once, then stuck**: the rule is missing its `*`.
+- **`{}` when a result was expected**: everything is a catalyst, or
+  everything was consumed.
+- **A result that changes when stars are reordered**: several reactive
+  stars compete for the same one.
+- **No output and no end**: a catalyst keeps feeding the computation. Look
+  for a rule with a positive premise, or a query that is not ground enough
+  for a recursive rule.
+- Use `(show ...)` on intermediate stages, and `sgen preprocess` when a
+  macro is involved.
