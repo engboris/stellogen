@@ -49,6 +49,7 @@ type trace_state =
   ; mutable location : source_location option
   ; mutable collected_steps : collected_step list
   ; mutable fusion_shown_this_step : bool
+  ; mutable current_step : int
   }
 
 and collected_step =
@@ -63,6 +64,7 @@ let create ?(mode = Interactive) () =
   ; location = None
   ; collected_steps = []
   ; fusion_shown_this_step = false
+  ; current_step = 0
   }
 
 let set_location state loc = state.location <- loc
@@ -120,40 +122,50 @@ let make_handler state : Executor.event_handler =
   function
   | StepStart { step; catalysts; reactives } -> (
     state.fusion_shown_this_step <- false;
+    state.current_step <- step;
     match state.mode with
     | Silent | WebMode ->
       state.collected_steps <-
         { step_num = step; catalysts; reactives; is_final = false }
         :: state.collected_steps
-    | Interactive | Batch -> () (* We'll print on fusion or completion *) )
+    | Interactive | Batch ->
+      print_header step state.location (Some (magenta "Fusion detected!"));
+      Stdlib.Printf.printf "\n";
+      if not (List.is_empty catalysts) then
+        print_constellation (cyan "Catalysts:") catalysts;
+      print_constellation (cyan "Stars:") reactives )
   | FusionFound candidate -> (
     match state.mode with
     | Silent | WebMode -> ()
-    | (Interactive | Batch) when not state.fusion_shown_this_step ->
-      state.fusion_shown_this_step <- true;
-      print_header candidate.source_idx state.location
-        (Some (magenta "Fusion detected!"));
-      Stdlib.Printf.printf "\n";
-      Stdlib.Printf.printf "  Reactive star [%d], ray %d\n" candidate.source_idx
-        candidate.source_ray_idx;
+    | Interactive | Batch ->
+      (* One step links one ray in every possible way: list them all *)
+      if not state.fusion_shown_this_step then begin
+        state.fusion_shown_this_step <- true;
+        Stdlib.Printf.printf "\n  Star [%d], ray %d is linked to:\n"
+          candidate.source_idx candidate.source_ray_idx
+      end;
       ( match candidate.partner with
       | Executor.InternalCut ->
-        Stdlib.Printf.printf "  Internal cut with ray %d\n"
-          candidate.partner_ray_idx
+        Stdlib.Printf.printf "    its own ray %d" candidate.partner_ray_idx
       | Executor.WithReactive i ->
-        Stdlib.Printf.printf "  Reactive star [%d], ray %d\n" i
-          candidate.partner_ray_idx
+        Stdlib.Printf.printf "    star [%d], ray %d" i candidate.partner_ray_idx
       | Executor.WithCatalyst i ->
-        Stdlib.Printf.printf "  Catalyst star [%d], ray %d\n" i
+        Stdlib.Printf.printf "    catalyst [%d], ray %d" i
           candidate.partner_ray_idx );
       if not (List.is_empty candidate.theta) then
-        Stdlib.Printf.printf "  %s %s\n" (dim "θ =")
-          (yellow (string_of_subst candidate.theta))
-    | _ -> () )
-  | StepComplete { step = _; result = _ } -> (
+        Stdlib.Printf.printf "  %s %s" (dim "θ =")
+          (yellow (string_of_subst candidate.theta));
+      Stdlib.Printf.printf "\n" )
+  | StepComplete { step = _; result } -> (
     match state.mode with
-    | Interactive -> print_footer ()
-    | Batch -> Stdlib.Printf.printf "\n"
+    | Interactive ->
+      Stdlib.Printf.printf "\n";
+      print_constellation (cyan "After:") result;
+      print_footer ()
+    | Batch ->
+      Stdlib.Printf.printf "\n";
+      print_constellation (cyan "After:") result;
+      Stdlib.Printf.printf "\n"
     | Silent | WebMode -> () )
   | ExecutionDone result -> (
     match state.mode with
@@ -166,9 +178,7 @@ let make_handler state : Executor.event_handler =
         }
         :: state.collected_steps
     | Interactive | Batch ->
-      print_header
-        (List.length state.collected_steps + 1)
-        state.location
+      print_header (state.current_step + 1) state.location
         (Some (green "Execution complete"));
       Stdlib.Printf.printf "\n";
       print_constellation (cyan "Final result:") result;
@@ -228,7 +238,7 @@ let format_html state =
       end;
       add_line "</div>";
       add_line "<div class='section'>";
-      add_line "<div class='label'>Reactive stars:</div>";
+      add_line "<div class='label'>Stars:</div>";
       if List.is_empty step.reactives then
         add_line "<div class='empty'>{ }</div>"
       else begin
