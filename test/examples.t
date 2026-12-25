@@ -26,7 +26,8 @@ Linear lambda example:
 
 MALL (multiplicative-additive linear logic) example:
   $ sgen run ../examples/proofnets/mall.sg
-  { [(+3 [l r|X]) (d X)] [(+5 [r l|X]) (+5 [r r|X]) || (slice c b)] [(+5 [l r|X]) (c X) || (slice c a)] }
+  { [(c X) (+5 [l r|X]) || (slice c a)] [(d X) (+5 [l l|X]) || (slice c a)] [(-3 [r l|X]) (+5 [r r|X]) || (slice c b)]...
+  [(-3 [r r|X]) (+5 [r l|X]) || (slice c b)] }
 
 MLL (multiplicative linear logic) example:
   $ sgen run ../examples/proofnets/mll.sg

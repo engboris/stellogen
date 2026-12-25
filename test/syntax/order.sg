@@ -1,0 +1,5 @@
+; The result of exec does not depend on the order of the stars: one
+; star per maximal diagram, whichever star the diagram is grown from.
+(show (exec { [(+tok)] [(-tok) left] [(-tok) right] }))
+(show (exec { [(-tok) left] [(+tok)] [(-tok) right] }))
+(show (exec { [(-tok) left] [(-tok) right] [(+tok)] }))

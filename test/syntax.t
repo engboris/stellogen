@@ -23,7 +23,7 @@ Match (~=) is polarity-blind structural unifiability:
 
 Variable renaming (same-named locals in fused stars stay distinct):
   $ sgen run syntax/var_renaming.sg
-  [(o2 7) (o1 5)]
+  [(o1 5) (o2 7)]
 
 Variable identity is the (name, index) pair, not its printed form:
   $ sgen run syntax/var_index_collision.sg
@@ -50,3 +50,9 @@ Polarity is read off a symbol, never off string contents or a bare +/-:
   { [(result X + Y = R) one] [(result a - b = c) two] }
   [(result X + Y = R) (result 1 + 2 = 3)]
   [one two]
+
+Star order does not change the result of exec:
+  $ sgen run syntax/order.sg
+  { [left] [right] }
+  { [left] [right] }
+  { [left] [right] }

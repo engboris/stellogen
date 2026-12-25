@@ -1,13 +1,20 @@
 (*
- * executor.ml - Queue-based execution engine for star fusion
+ * executor.ml - Execution engine: maximal diagrams
  *
- * One fusion rule: a reactive ray may fuse with any dual, unifiable,
- * eligible ray - in its own star (internal cut), in another reactive
- * star, or in a catalyst. Reactive stars are linear: consumed by
- * reacting, and whatever remains at saturation is the result.
- * Catalysts are duplicated at each use, inert toward other catalysts,
- * and dropped from the result. A ray holding a non-ground guard (%!)
- * is not a candidate until the guarded position becomes ground.
+ * exec returns one star per maximal diagram that contains at least one
+ * reactive star. A diagram plugs stars together along dual, unifiable,
+ * eligible rays. In one diagram a reactive star occurs at most once and
+ * a catalyst any number of times. A diagram is maximal when none of its
+ * remaining rays can be linked.
+ *
+ * Diagrams are grown from a root reactive star, one ray at a time: the
+ * first linkable ray of a partial diagram is linked in every possible
+ * way (to another ray of the same diagram, to a reactive star not yet
+ * in it, to a fresh copy of a catalyst), giving one partial diagram per
+ * way. Partial diagrams never fuse with each other, so the result does
+ * not depend on the order of the stars. Each diagram is listed once,
+ * at its reactive star of least index. A ray holding a non-ground guard
+ * (%!) cannot be linked until the guarded position becomes ground.
  *)
 
 open Base
@@ -105,64 +112,8 @@ let perform_fusion ~repl1 ~repl2 ~other_rays1 ~other_rays2 ~bans1 ~bans2 ~theta
    position in it is ground *)
 let candidate_ray r = is_polarised r && ray_eligible r
 
-(* ============================================================
-   Internal Cuts
-   ============================================================ *)
-
-(** Two dual rays of one star cancel. The rays share the star's scope, so no
-    renaming happens. Returns the branches for the first ray that has at least
-    one internal partner (one branch per partner), or None if the star has no
-    internal cut. *)
-let try_internal_cut ~emit_event ~source_idx (s : star) : star list option =
-  let rays = Array.of_list s.content in
-  let n = Array.length rays in
-  let branch i j theta =
-    let rest =
-      Array.filter_mapi rays ~f:(fun k r ->
-        if k = i || k = j then None else Some r )
-      |> Array.to_list
-    in
-    let fused =
-      { content = List.map rest ~f:(fun r -> simplify_guards (subst theta r))
-      ; bans = List.map s.bans ~f:(fmap_ban ~f:(subst theta))
-      }
-    in
-    if coherent_bans fused.bans then begin
-      emit_event
-        (FusionFound
-           { source_idx
-           ; source_ray_idx = i
-           ; partner = InternalCut
-           ; partner_ray_idx = j
-           ; theta
-           } );
-      Some fused
-    end
-    else None
-  in
-  let rec try_ray i =
-    if i >= n then None
-    else if not (candidate_ray rays.(i)) then try_ray (i + 1)
-    else
-      let branches =
-        List.range 0 n
-        |> List.filter_map ~f:(fun j ->
-          if j = i || not (candidate_ray rays.(j)) then None
-          else
-            match raymatcher rays.(i) rays.(j) with
-            | None -> None
-            | Some theta -> branch i j theta )
-      in
-      if List.is_empty branches then try_ray (i + 1) else Some branches
-  in
-  try_ray 0
-
-(* ============================================================
-   External Fusions
-   ============================================================ *)
-
 (** All matches of one renamed source ray against the rays of one partner star
-    (a catalyst or another reactive star). Returns (partner_ray_idx,
+    (a catalyst or a reactive star). Returns (partner_ray_idx,
     other_partner_rays, theta) per match. *)
 let find_partner_matches ~repl1 ~repl2 (source_ray : ray) (partner : star) :
   (int * ray list * substitution) list =
@@ -178,75 +129,38 @@ let find_partner_matches ~repl1 ~repl2 (source_ray : ray) (partner : star) :
   in
   scan 0 [] partner.content
 
-type external_result =
-  { branches : star list
-  ; consumed_reactives : int list
-      (* queue indices of matched reactive partners *)
+(* ============================================================
+   Partial Diagrams
+   ============================================================ *)
+
+(** A diagram under construction, already contracted into one star. [used] holds
+    the indices of the reactive stars it contains: each may occur only once in a
+    diagram. *)
+type partial =
+  { star : star
+  ; used : int list
   }
 
-(** Find all fusions for one reactive ray, against the other reactive stars
-    (which a match consumes) and the catalysts (which persist). Each match
-    yields one branch. *)
-let find_ray_fusions ~config ~emit_event ~source_idx ~source_ray_idx ~source_ray
-  ~other_source_rays ~source_bans ~(reactives : star array)
-  ~(catalysts : star list) : external_result =
-  let repl1, used1 =
-    injective_renaming config.var_counter
-      ( (source_ray :: other_source_rays)
-      @ List.concat_map source_bans ~f:rays_of_ban )
-  in
-  let branches = ref [] in
-  let consumed = ref [] in
-  let try_partner ~partner_tag partner_idx (partner : star) : bool =
-    let repl2, used2 =
-      injective_renaming
-        (config.var_counter + used1)
-        (partner.content @ List.concat_map partner.bans ~f:rays_of_ban)
-    in
-    let matches = find_partner_matches ~repl1 ~repl2 source_ray partner in
-    let fused_any = ref false in
-    List.iter matches ~f:(fun (partner_ray_idx, other_partner_rays, theta) ->
-      let fused =
-        perform_fusion ~repl1 ~repl2 ~other_rays1:other_source_rays
-          ~other_rays2:other_partner_rays ~bans1:source_bans ~bans2:partner.bans
-          ~theta
-      in
-      if coherent_bans fused.bans then begin
-        emit_event
-          (FusionFound
-             { source_idx
-             ; source_ray_idx
-             ; partner = partner_tag partner_idx
-             ; partner_ray_idx
-             ; theta
-             } );
-        branches := fused :: !branches;
-        fused_any := true;
-        config.var_counter <- config.var_counter + used1 + used2
-      end );
-    !fused_any
-  in
-  Array.iteri reactives ~f:(fun i partner ->
-    if i <> source_idx then
-      if try_partner ~partner_tag:(fun k -> WithReactive k) i partner then
-        consumed := i :: !consumed );
-  List.iteri catalysts ~f:(fun i partner ->
-    ignore (try_partner ~partner_tag:(fun k -> WithCatalyst k) i partner : bool) );
-  { branches = List.rev !branches; consumed_reactives = !consumed }
+(** One way of linking the selected ray of a partial diagram *)
+type link =
+  { grown : partial
+  ; ray_idx : int
+  ; partner : partner_kind (* WithReactive holds the input index *)
+  ; partner_ray_idx : int
+  ; theta : substitution
+  }
 
 (* ============================================================
    Main Execution Loop
    ============================================================ *)
 
-let exec ?(on_event = fun _ -> ()) mcs : constellation =
+let exec ?on_event mcs : constellation =
   let config = { var_counter = 0 } in
+  let emit event = Option.iter on_event ~f:(fun handle -> handle (event ())) in
 
-  (* @-marked (seed) stars are tried as a starting point before plain
-     reactive stars: every scan below (internal cuts, external fusions)
-     walks the reactive list front-to-back, so moving seeds to the
-     front is enough to bias where execution starts, without touching
-     what fires, what's kept, or what's linear. Seeds fall back to plain
-     list order among themselves and relative to non-seeds. *)
+  (* @-marked (seed) stars come first among the reactive stars. Diagrams
+     are grown from the reactive stars in that order, so the mark only
+     moves a star's diagrams to the front of the result. *)
   let catalysts, seeded, plain =
     List.fold mcs ~init:([], [], []) ~f:(fun (cs, sds, pls) -> function
       | Marked.Catalyst s -> (s :: cs, sds, pls)
@@ -254,76 +168,166 @@ let exec ?(on_event = fun _ -> ()) mcs : constellation =
       | Marked.Reactive s -> (cs, sds, s :: pls) )
   in
   let catalysts = List.rev catalysts in
-  let reactives = List.rev seeded @ List.rev plain in
+  let reactives = Array.of_list (List.rev seeded @ List.rev plain) in
+  let n = Array.length reactives in
 
-  (* Internal cuts: first star holding one is replaced by its branches *)
-  let try_internal reactives =
-    let rec scan idx before = function
+  (* Every fusion of [source_ray] with a ray of one fresh copy of
+     [partner]: (partner_ray_idx, theta, fused star) per match *)
+  let fuse_with ~source_ray ~other ~bans (partner : star) :
+    (int * substitution * star) list =
+    let repl1, used1 =
+      injective_renaming config.var_counter
+        ((source_ray :: other) @ List.concat_map bans ~f:rays_of_ban)
+    in
+    let repl2, used2 =
+      injective_renaming
+        (config.var_counter + used1)
+        (partner.content @ List.concat_map partner.bans ~f:rays_of_ban)
+    in
+    find_partner_matches ~repl1 ~repl2 source_ray partner
+    |> List.filter_map ~f:(fun (partner_ray_idx, other_partner_rays, theta) ->
+      let fused =
+        perform_fusion ~repl1 ~repl2 ~other_rays1:other
+          ~other_rays2:other_partner_rays ~bans1:bans ~bans2:partner.bans ~theta
+      in
+      if coherent_bans fused.bans then begin
+        config.var_counter <- config.var_counter + used1 + used2;
+        Some (partner_ray_idx, theta, fused)
+      end
+      else None )
+  in
+
+  (* Every way to link the first linkable ray of a partial diagram rooted
+     at reactive star [root]. None: no ray can be linked, the diagram is
+     maximal. A link to a reactive star of smaller index than [root] is
+     left out: that diagram is listed at the smaller index. *)
+  let expand ~root (p : partial) : link list option =
+    let bans = p.star.bans in
+    let rec per_ray ray_idx before = function
       | [] -> None
-      | s :: rest -> (
-        match try_internal_cut ~emit_event:on_event ~source_idx:idx s with
-        | Some branches -> Some (List.rev_append before (branches @ rest))
-        | None -> scan (idx + 1) (s :: before) rest )
-    in
-    scan 0 [] reactives
-  in
-
-  (* Fusions across stars: first reactive ray with matches takes all of
-     them as branches; the source star and every matched reactive
-     partner are consumed, catalysts persist *)
-  let try_external reactives =
-    let arr = Array.of_list reactives in
-    let n = Array.length arr in
-    let rec per_star source_idx =
-      if source_idx >= n then None
-      else
-        let s = arr.(source_idx) in
-        let rec per_ray ray_idx before = function
-          | [] -> None
-          | r :: rest when not (candidate_ray r) ->
-            per_ray (ray_idx + 1) (r :: before) rest
-          | r :: rest ->
-            let other = List.rev_append before rest in
-            let { branches; consumed_reactives } =
-              find_ray_fusions ~config ~emit_event:on_event ~source_idx
-                ~source_ray_idx:ray_idx ~source_ray:r ~other_source_rays:other
-                ~source_bans:s.bans ~reactives:arr ~catalysts
-            in
-            if List.is_empty branches then
-              per_ray (ray_idx + 1) (r :: before) rest
+      | r :: rest when not (candidate_ray r) ->
+        per_ray (ray_idx + 1) (r :: before) rest
+      | r :: rest ->
+        let other = List.rev_append before rest in
+        (* Another ray of the same diagram: both rays share one scope,
+           so no renaming happens *)
+        let internal =
+          List.filter_mapi other ~f:(fun j r' ->
+            if not (candidate_ray r') then None
             else
-              let kept =
-                Array.filter_mapi arr ~f:(fun i s' ->
-                  if
-                    i = source_idx
-                    || List.mem consumed_reactives i ~equal:Int.equal
-                  then None
-                  else Some s' )
-                |> Array.to_list
-              in
-              Some (kept @ branches)
+              match raymatcher r r' with
+              | None -> None
+              | Some theta ->
+                let remaining = List.filteri other ~f:(fun k _ -> k <> j) in
+                let fused =
+                  { content =
+                      List.map remaining ~f:(fun x ->
+                        simplify_guards (subst theta x) )
+                  ; bans = List.map bans ~f:(fmap_ban ~f:(subst theta))
+                  }
+                in
+                if coherent_bans fused.bans then
+                  Some
+                    { grown = { p with star = fused }
+                    ; ray_idx
+                    ; partner = InternalCut
+                    ; partner_ray_idx = (if j < ray_idx then j else j + 1)
+                    ; theta
+                    }
+                else None )
         in
-        match per_ray 0 [] s.content with
-        | Some result -> Some result
-        | None -> per_star (source_idx + 1)
+        (* A reactive star that is not in the diagram yet *)
+        let listed_elsewhere = ref false in
+        let with_reactives =
+          List.concat
+            (List.init n ~f:(fun j ->
+               if List.mem p.used j ~equal:Int.equal then []
+               else
+                 let fusions =
+                   fuse_with ~source_ray:r ~other ~bans reactives.(j)
+                 in
+                 if j < root then begin
+                   if not (List.is_empty fusions) then listed_elsewhere := true;
+                   []
+                 end
+                 else
+                   List.map fusions ~f:(fun (partner_ray_idx, theta, star) ->
+                     { grown = { star; used = j :: p.used }
+                     ; ray_idx
+                     ; partner = WithReactive j
+                     ; partner_ray_idx
+                     ; theta
+                     } ) ) )
+        in
+        (* A fresh copy of a catalyst *)
+        let with_catalysts =
+          List.concat_mapi catalysts ~f:(fun i c ->
+            List.map (fuse_with ~source_ray:r ~other ~bans c)
+              ~f:(fun (partner_ray_idx, theta, star) ->
+              { grown = { p with star }
+              ; ray_idx
+              ; partner = WithCatalyst i
+              ; partner_ray_idx
+              ; theta
+              } ) )
+        in
+        let links = internal @ with_reactives @ with_catalysts in
+        if List.is_empty links && not !listed_elsewhere then
+          per_ray (ray_idx + 1) (r :: before) rest
+        else Some links
     in
-    per_star 0
+    per_ray 0 [] p.star.content
   in
 
-  let rec loop step reactives =
-    on_event (StepStart { step; catalysts; reactives });
-    let next =
-      match try_internal reactives with
-      | Some result -> Some result
-      | None -> try_external reactives
-    in
-    match next with
-    | None ->
-      on_event (ExecutionDone reactives);
-      reactives
-    | Some result ->
-      on_event (StepComplete { step; result });
-      loop (step + 1) result
+  (* What a trace shows: the finished diagrams, the partial diagrams of
+     the current root, then the reactive stars not grown from yet *)
+  let finished = ref [] in
+  let view ~root (growing : partial list) =
+    List.rev !finished
+    @ List.map growing ~f:(fun p -> p.star)
+    @ List.init (n - root - 1) ~f:(fun k -> reactives.(root + 1 + k))
   in
-
-  loop 1 reactives |> List.filter ~f:(fun s -> not @@ List.is_empty s.content)
+  let step = ref 0 in
+  for root = 0 to n - 1 do
+    let rec grow = function
+      | [] -> ()
+      | p :: rest -> (
+        match expand ~root p with
+        | None ->
+          finished := p.star :: !finished;
+          grow rest
+        | Some links ->
+          let next = List.map links ~f:(fun l -> l.grown) @ rest in
+          if not (List.is_empty links) then begin
+            Int.incr step;
+            let source_idx = List.length !finished in
+            let first_waiting = source_idx + 1 + List.length rest in
+            emit (fun () ->
+              StepStart
+                { step = !step; catalysts; reactives = view ~root (p :: rest) } );
+            List.iter links ~f:(fun l ->
+              emit (fun () ->
+                FusionFound
+                  { source_idx
+                  ; source_ray_idx = l.ray_idx
+                  ; partner =
+                      ( match l.partner with
+                      | WithReactive j ->
+                        WithReactive (first_waiting + j - root - 1)
+                      | other -> other )
+                  ; partner_ray_idx = l.partner_ray_idx
+                  ; theta = l.theta
+                  } ) );
+            emit (fun () ->
+              StepComplete { step = !step; result = view ~root next } )
+          end;
+          grow next )
+    in
+    grow [ { star = reactives.(root); used = [ root ] } ]
+  done;
+  let result =
+    List.rev !finished
+    |> List.filter ~f:(fun s -> not @@ List.is_empty s.content)
+  in
+  emit (fun () -> ExecutionDone result);
+  result
