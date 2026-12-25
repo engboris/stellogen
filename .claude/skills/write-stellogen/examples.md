@@ -7,7 +7,7 @@ repository root. All of them pass `sgen eval` unless noted.
 
 - **`examples/hello.sg`**: one fusion between a positive and a negative ray.
 - **`examples/macros.sg`**: macros as textual rewrites, macros calling macros, a macro expanding to a declaration.
-- **`test/syntax/*.sg`**: one small file per feature (lists, strings, records, galaxies and `forall`, `~=`, definitions with several stars, reactive rules consumed by their first use).
+- **`test/syntax/*.sg`**: one small file per feature (lists, strings, records, galaxies and `forall`, `~=`, definitions with several stars, reactive rules used once, saturation, star order).
 
 ## Relations and rules
 
@@ -17,7 +17,7 @@ repository root. All of them pass `sgen eval` unless noted.
 
 ## State machines
 
-- **`examples/states/nfa.sg`**: non-deterministic finite automaton. Parametric definitions for the transition table, input words typed with `spec` and `::*`, a `kill` stage absorbing runs that did not accept.
+- **`examples/states/nfa.sg`**: non-deterministic finite automaton. Parametric definitions for the transition table, input words typed with `spec` and `::*`. A run that does not accept is a stuck diagram and leaves nothing.
 - **`examples/states/npda.sg`**: pushdown automaton: the same with one stack in the configuration.
 - **`examples/states/turing.sg`**: Turing machine, the tape as two lists around the head.
 
@@ -34,10 +34,10 @@ repository root. All of them pass `sgen eval` unless noted.
 
 ## Proof structures and lambda calculus
 
-- **`examples/proofnets/mll.sg`**: multiplicative linear logic proof structures. Axioms as binary positive stars, cuts as binary negative stars, addresses `[l|X]` and `[r|X]` under tensor and par, cut elimination by execution, typing by one test per switching with adapters and `::`.
+- **`examples/proofnets/mll.sg`**: multiplicative linear logic proof structures. Axioms as binary positive stars, cuts as binary negative stars, addresses `[l|X]` and `[r|X]` under tensor and par, cut elimination as a path from one starting axiom through the structure taken as rules, typing by one test per switching with adapters and `::`, each test with one starting star.
 - **`examples/lambda/linear_lambda.sg`**: linear lambda terms through their translation to proof structures; the linear arrow as a `spec` with two switchings.
 - **`examples/lambda/lambda.sg`**: the non-linear case, with an extra variable as a copy identifier.
-- **`examples/proofnets/mall.sg`**: additives with `|| (slice ...)` constraints (experimental).
+- **`examples/proofnets/mall.sg`**: additives with `|| (slice ...)` constraints and a cut used as a rule (experimental).
 - **`examples/proofnets/fomll.sg`**: axioms and cuts without connectives. Its typing section currently **fails its own assertion** under `sgen eval`; do not copy it.
 
 The two lambda examples still write `@#out`. The mark is not needed: with `#out` they print the same result.

@@ -159,14 +159,13 @@ cell  ::= star | *star
 const ::= cell | { cell ... } | *{ cell ... }
 ```
 
-- An unmarked star is **reactive**: it exists once, is a candidate to
-  fuse (with another reactive star, with a catalyst, or with itself),
-  and is consumed the moment one of its rays reacts.
-- A star marked `*` is a **catalyst**: reusable (a fresh renamed copy is
-  produced for every fusion it takes part in), passive (it never
-  initiates a search for a partner; a reactive ray must come looking for
-  it), inert toward other catalysts (two catalysts never fuse with each
-  other), and dropped from the result once execution ends.
+- An unmarked star is **reactive**: it occurs at most once in a diagram
+  (1.6), and every diagram contains at least one reactive star. It is
+  what is being computed, and where a diagram starts.
+- A star marked `*` is a **catalyst**: reusable (a fresh renamed copy
+  for every occurrence in a diagram) and passive (no diagram is made of
+  catalysts alone, so a catalyst only takes part when a diagram started
+  from a reactive star reaches it). It is a rule: how to compute.
 
 `*` on a group marks every star inside a catalyst, hereditarily: it
 distributes through `{...}` and is idempotent. There is no mark for
@@ -180,79 +179,96 @@ specification. See section 4.1.
 
 ### 1.6 Execution
 
-Execution is **one operation**: saturation of a soup of stars under a
-single fusion rule. There is a single top-level form, `exec`; whether a
-star is reactive or a catalyst is a per-star tag, not a mode of the call,
-and staging is not a variant at all:
+Execution is **one operation**: computing the saturated diagrams of a
+constellation. There is a single top-level form, `exec`; whether a star
+is reactive or a catalyst is a per-star tag, not a mode of the call, and
+staging is not a variant at all.
 
-- **The fusion rule.** A reactive ray may fuse with any dual, unifiable,
-  eligible (1.4) ray, wherever that ray is found: in another reactive
-  star, in a catalyst, or in the very same star (an **internal cut**: two
-  dual rays of one star cancelling each other, with no renaming since
-  they already share the star's scope). A fusion consumes the matched
-  pair of rays, applies the resulting substitution to what remains of
-  both stars, and merges the remainder into one new star, exactly as in
-  1.3's fusion mechanics; an incoherent result (1.3) is discarded.
-- **Consumption by role.** A reactive star involved in a fusion is
-  consumed by it (used once, gone). A catalyst involved in a fusion is
-  not consumed: the specific copy that fused is spent, but the catalyst
-  itself remains available, ready to be copied again for the next
-  fusion that solicits it.
-- **No weakening on reactive stars.** A reactive star that saturation
-  never gets to react stays in the result untouched. Nothing is silently
-  discarded except catalysts, which are dropped from the result
-  precisely because they were never part of the reactive material being
-  computed.
-- **Branching.** If a reactive ray has several dual eligible partners at
-  once (several matches across reactive stars and catalysts combined),
-  execution does not pick one arbitrarily: it fuses with **all** of them
-  in the same step, producing one new star per partner. All of these new
-  stars join the single continuing multiset side by side (this is not a
-  fork into separate parallel results: there is still exactly one
-  ongoing constellation). Every reactive partner that matched is
-  consumed, alongside the source star; every catalyst that matched
-  persists, since a catalyst is never exhausted by being used.
+- **Links.** Two rays can be linked when they are dual, unifiable and
+  eligible (1.4). The two rays may belong to two different stars or to
+  the very same star (an **internal link**: no renaming, since they
+  already share the star's scope).
+- **Diagrams.** A diagram is a connected way of plugging occurrences of
+  stars together along links, such that all the links can be solved at
+  once: the union of their unification problems has a solution and the
+  merged constraints are coherent (1.3). A diagram contains at least one
+  reactive star.
+- **Occurrences by role.** A reactive star occurs at most once in a
+  diagram. A catalyst occurs any number of times, each occurrence being
+  a fresh renamed copy.
+- **Saturation.** A ray is **bound** when, in the constellation as
+  written, some ray could be linked to it (guards ignored): a ray of
+  another star, of a fresh copy of a catalyst, or, for a reactive star,
+  another ray of the same star. A ray with no such partner is **free**.
+  A diagram is **saturated** when none of its bound rays is left
+  unlinked. A diagram that cannot be extended and still has a bound ray
+  unlinked is **stuck**: its partner was taken by another ray, became
+  incompatible after a substitution, or is waiting behind a guard that
+  never becomes ground.
+- **Result.** The result of execution is one star per saturated diagram:
+  the free rays of the diagram, under the solution of its links. Stuck
+  diagrams contribute nothing. Empty stars (a diagram with no free ray)
+  are dropped. A reactive star whose rays are all free is a saturated
+  diagram on its own, so it stays in the result untouched.
+- **Non-determinism.** When a ray can be linked in several ways, each
+  way belongs to a different diagram. Execution does not choose: all the
+  saturated diagrams are in the result, side by side. A reactive star
+  wanted by two others therefore appears in two diagrams, once in each.
 
-Operationally, execution proceeds as follows:
+The result does not depend on the order in which the stars or the rays
+are written. Only the order in which the result's stars are listed does.
+
+Operationally, the implementation grows each diagram from one reactive
+star, its **root**:
 
 1. Split the input constellation into catalysts and reactive stars by
-   their mark.
-2. Look for an internal cut first: a reactive star with two dual,
-   unifiable, eligible rays of its own. If several reactive stars have
-   one, the first one found (implementation order, not specified) has
-   that one star replaced by its cancellation (or, per the branching
-   rule, by one cancelled star per internal partner if its chosen ray
-   has several).
-3. If no internal cut applies, scan the reactive stars for one holding
-   an eligible ray that has at least one dual, unifiable, eligible
-   partner ray among the *other* reactive stars and the catalysts taken
-   together. Perform **all** such fusions for that one ray at once
-   (the branching rule above); remove the source reactive star and
-   every reactive partner that matched; add every fused star produced.
-   Catalysts that matched are never removed by this step.
-4. Repeat from step 2 until no reactive star has any eligible ray with
-   an internal or external dual partner (saturation). Empty stars are
-   dropped. The final reactive stars are the result; catalysts are
-   discarded.
+   their mark, and number the reactive stars.
+2. For each reactive star in turn, start a partial diagram made of that
+   star alone.
+3. Take the first ray of a partial diagram that has at least one link:
+   to another of its rays, to a reactive star not yet in the diagram, or
+   to a fresh copy of a catalyst. Replace the partial diagram by one
+   partial diagram per link. A partial diagram is only ever linked to
+   stars as written, never to another partial diagram.
+4. A link to a reactive star numbered below the root is not followed:
+   every diagram containing that star is grown from it or from a lower
+   one. This lists each diagram once, at its lowest reactive star.
+5. A partial diagram with no link left is finished: it is a result if it
+   is saturated, and is dropped if it is stuck.
 
-The order in which reactive stars and candidate fusions are picked is
-implementation-determined and not part of the specification, except that
-internal cuts are tried before cross-star fusions (a scheduling choice,
-not part of the result's meaning): only the saturation semantics is.
+Which ray is taken in step 3 does not change the set of saturated
+diagrams, since every bound ray of a saturated diagram ends up linked
+whatever the order.
+
+**Starting star and rules.** The reading inherited from the geometry of
+interaction is the special case with a single reactive star: the
+reactive star is where the path starts, and the catalysts are the rules
+the path may use as often as it needs. When the starting star is itself
+one of the rules (as in a proof-structure, where the path may come back
+to the axiom it started from), it must also be supplied among the
+catalysts, since a reactive star occurs only once:
+
+```stellogen
+(exec #start *#structure)   ; #start is one of the stars of #structure
+```
 
 The result of `exec` is re-marked as all-reactive (any `*` tags on the
-input are dropped), and is used directly as the next stage's input; there
-is no re-focusing step, since focus no longer exists. Staging is
-therefore just nesting `exec` calls, with no extra marking (2.2).
+input are dropped), and is used directly as the next stage's input.
+Staging is therefore just nesting `exec` calls, with no extra marking
+(2.2).
 
-Execution may diverge; that is a property of the object language,
-accepted, and it requires a catalyst somewhere: a constellation with no
-catalysts always terminates, because every fusion strictly consumes two
-rays from a fixed, finite, never-duplicated pool of reactive material.
-Divergence needs a catalyst repeatedly feeding a computation fresh copies
-of itself, for example a recursive rule set marked `*` chased through a
-query. Termination guarantees for fragments that do use catalysts are
-user-space theorems, not kernel features.
+**Termination and the step limit.** A constellation with no catalysts
+has finitely many diagrams, so its execution always terminates. With
+catalysts a constellation may have infinitely many diagrams, for example
+a recursive rule set chased through a query that never reaches a base
+case, or a cyclic proof-structure whose cycle unfolds without end. The
+implementation stops an execution after a fixed number of linking steps
+(5000 by default, `--max-steps` on the command line) and reports an
+error. In the check phase that error is a failed item, so a check that
+does not terminate fails instead of hanging; the limit is a property of
+the implementation, and a constellation stopped by it has no result.
+Termination guarantees for fragments that use catalysts are user-space
+theorems, not kernel features.
 
 ### 1.7 What is not in the object kernel
 
@@ -324,14 +340,15 @@ macro can faithfully alias it.
 ### 2.2 `exec`
 
 `(exec e1 ... en)` evaluates its arguments, combines them into one
-constellation (groups and galaxies flatten), and saturates it as in 1.6:
-each star reacts or persists as a catalyst according to its own `*` tag.
-The result is an all-reactive constellation (1.6), with every `*` tag
-from the input gone.
+constellation (groups and galaxies flatten), and computes its saturated
+diagrams as in 1.6: each star occurs once or any number of times
+according to its own `*` tag. The result is an all-reactive
+constellation (1.6), with every `*` tag from the input gone. An
+execution stopped by the step limit (1.6) is an error.
 
 Staging needs no form of its own: `(exec c2 (exec c1 base))` runs `c1`
-against `base` and then `c2` against the result, with no refocusing (an
-`exec` result is already reactive, so it feeds the next stage as is).
+against `base` and then `c2` against the result (an `exec` result is
+already reactive, so it feeds the next stage as is).
 Long chains are usually written as a sequence of named steps, each
 `exec`ing against the previous one.
 
@@ -483,26 +500,28 @@ both sides; optional third argument as above.
 `==` or `~=` (usually under `forall`). Assertions are the only way
 anything reports pass or fail, so generic tooling counts failures
 identically across all practices, whatever their success conventions:
-an `ok` residue, annihilation (empty residue), witness shapes, or exact
-consumption checked by leaving everything markless. A typical practice
-defines its type assertion as
+an `ok` result, annihilation (empty result), or witness shapes. An
+assertion whose execution is stopped by the step limit (1.6) fails like
+any other. A typical practice defines its type assertion as
 
 ```stellogen
 (macro (:: Tested Test)
   (forall Test T
-    (== (exec #Tested *#T) ok)))
-```
-
-with `Tested` reactive and `Test` a catalyst, so each test is consulted
-without being consumed by the interaction. A stricter practice can demand
-exact consumption instead, by leaving both sides markless:
-
-```stellogen
-(macro (::lin Tested Test)
-  (forall Test T
     (== (exec #Tested #T) ok)))
 ```
 
-and this is user space, not a kernel form: each practice declares its own
+and leaves the marks to the tested constellation and to each test: the
+macro adds none. A test usually has one reactive star, where the
+interaction starts, and the tested constellation is usually a catalyst.
+A practice whose tests are always rules can put the mark in the macro
+instead:
+
+```stellogen
+(macro (::* Tested Test)
+  (forall Test T
+    (== (exec #Tested *#T) ok)))
+```
+
+Both are user space, not a kernel form: each practice declares its own
 orthogonality relation this way, and all of them rest on the same two
 trusted observations.

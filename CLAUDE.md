@@ -62,26 +62,24 @@ Constellations are **unordered sets** - the order doesn't matter.
 **This is essential for execution to work!**
 
 Every star is one of two things:
-- **Reactive** (unmarked): exists once, consumed the moment it fuses.
-  Reactive stars interact freely, with each other and even with
-  themselves (two dual rays of one star can cancel: an "internal cut").
-  Whatever reactive stars are left when nothing more can react is the
-  result; an untouched reactive star simply stays in the result.
-- **Catalyst** (marked with `*`): reusable (a fresh copy is made every
-  time it is used), passive (it only reacts when a reactive ray comes
-  looking for it), inert toward other catalysts, and dropped from the
-  result once execution ends.
+- **Reactive** (unmarked): what is being computed. It is used at most
+  once in a given interaction (a diagram, see 8), and every interaction
+  starts from a reactive star.
+- **Catalyst** (marked with `*`): a rule. Reusable (a fresh copy is made
+  every time it is used), passive (catalysts do nothing on their own: an
+  interaction started from a reactive star has to reach them), and not
+  part of the result.
 
 ```stellogen
 {
   *[(+add 0 Y Y)]              ; Catalyst (reusable rule)
-  [(-add 2 2 R) R]             ; Reactive (the query, part of the result)
+  [(-add 2 2 R) R]             ; Reactive (the query, where execution starts)
 }
 ```
 
 **Intuition**:
-- No mark means **what you're computing**: the data/query, consumed as it reacts
-- `*` means **how you compute**: rules and facts, looked up as needed and never consumed
+- No mark means **what you're computing**: the data/query, used once
+- `*` means **how you compute**: rules and facts, used as often as needed
 
 You can mark an entire constellation a catalyst: `*{...}` makes every star inside one.
 
@@ -107,33 +105,50 @@ Result: [a]  ; The merged star
 This is **Robinson's resolution** from formal logic!
 
 ### 8. Execution - exec, reactive stars, and catalysts
-**Execution** = stars interacting through fusion until no more interactions possible
+**Execution** = computing the **saturated diagrams** of a constellation
 
 ```stellogen
 (def x [(+f X) X])
 (def y (-f a))
 
-(exec #x #y)    ; both reactive: consumed by their fusion
-(exec #x *#y)   ; y is a catalyst: reusable, dropped from the result
+(exec #x #y)    ; both reactive: each used once
+(exec #x *#y)   ; y is a catalyst: a rule, reusable
 ```
 
-**Execution process**:
-1. A reactive ray may fuse with any dual, unifiable, eligible ray:
-   another reactive star, a catalyst, or (an **internal cut**) a dual ray
-   of its own star
-2. Catalysts are **duplicated** as needed (never with each other) and
-   dropped from the result; reactive stars are consumed when they react
-   and simply remain in the result when they never get the chance
-   (no weakening)
-3. If a ray has several possible partners, execution branches: it fuses
-   with all of them at once, producing one new star per partner
-4. Continue until **saturation** (no more possible interactions)
-5. Result is a new, all-reactive constellation
+**What exec computes**:
+1. A **diagram** is one way of plugging stars together, starting from a
+   reactive star: each ray is linked to a dual, unifiable, eligible ray
+   of another reactive star, of a fresh copy of a catalyst, or of the
+   diagram itself
+2. A reactive star appears **at most once** in a diagram; a catalyst
+   appears as many times as needed
+3. A diagram is **saturated** when every ray that had a possible partner
+   in the constellation as written has been linked. A diagram that ends
+   with such a ray still unlinked is **stuck** and is not a result
+4. The result is **one star per saturated diagram**, made of its free
+   rays (those with no possible partner). If a ray can be linked in
+   several ways, there are several diagrams, all in the result
+5. The order of stars and rays does not matter. The result is a new,
+   all-reactive constellation
 
-**Termination**: every fusion consumes two rays from a fixed pool, so a
-constellation with no catalysts always terminates. Divergence needs a
-catalyst that keeps feeding a computation fresh copies of itself, like a
-recursive rule set marked `*` chased by a query.
+```stellogen
+(show (exec [(-f X) (-f Y) (pair X Y)] *[(+f a)]))  ; (pair a a)
+(show (exec [(-f X) (-f Y) (pair X Y)] [(+f a)]))   ; {} (stuck: used once)
+(show (exec { [(+tok)] [(-tok) left] [(-tok) right] }))  ; { [left] [right] }
+```
+
+**Termination**: a constellation with no catalysts has finitely many
+diagrams and always terminates. With catalysts there can be infinitely
+many (a recursive rule set marked `*` chased by a query that never
+reaches a base case, a cyclic proof-structure). Execution stops with an
+error after 5000 linking steps (`sgen run --max-steps N` changes the
+limit); in the check phase that error is a failed check.
+
+**Starting star and rules** (geometry of interaction): with a single
+reactive star, that star is where a path starts and the catalysts are
+the rules the path uses. If the starting star is itself one of the
+rules (the path may come back to it), supply it among the catalysts
+too: `(exec #start *#structure)`, as in `examples/proofnets/mll.sg`.
 
 ### 9. Ground Guards
 A variable occurrence written `!X` instead of `X` is a **ground guard**:
@@ -158,7 +173,7 @@ circuit gate that should only fire once its inputs are known
 
 ### 10. Staged Execution
 Pipelines are just nested `exec`: an `exec` result is already reactive,
-so it feeds the next stage as is (no refocusing).
+so it feeds the next stage as is.
 ```stellogen
 (def c (exec
   [(-n1 X) (+n2 (s X))]      ; last stage
@@ -275,8 +290,8 @@ Simple version (type = ONE test constellation):
   [(-nat 0) ok]                ; Base case: 0 is a nat
   [(-nat (s N)) (+nat N)]})    ; Recursive: (s N) is nat if N is nat
 
-; Macro for type checking: success = residue is exactly `ok`
-; Tested is reactive, Test a catalyst (it is consulted, not consumed)
+; Macro for type checking: success = the result is exactly `ok`
+; Tested is where execution starts, Test is a set of rules
 (macro (:: Tested Test)
   (== (exec #Tested *#Test) ok))
 
@@ -300,17 +315,19 @@ The `§` in the expansion sends every call site to the check phase:
 ```
 
 The success convention is deliberately user-defined, and the prelude
-already offers two. `::` uses plain markless `exec`, so both sides must be
-exactly consumed (`examples/proofnets/mll.sg` uses it). `::*` puts the
-test under `*`, so it is consulted without being consumed
-(`examples/naive_nat.sg` uses it). The fixed, trusted part is only the
+already offers two. `::` adds no mark, so the tested constellation and
+each test carry their own (`examples/proofnets/mll.sg` uses it: each test
+has one reactive starting star, everything else is a rule). `::*` puts
+the test under `*`, so the tested is where execution starts and the test
+is a rule set (`examples/naive_nat.sg` uses it). A check that does not
+terminate fails at the step limit. The fixed, trusted part is only the
 base observations `==`/`~=`; every checking macro must bottom out in them.
 
 ### Common Patterns for Writing Stellogen
 
 #### Pattern 1: Relational/Logic Programming (saturation-style, NOT Prolog)
 ```stellogen
-; Facts (positive rays), as catalysts: looked up, never consumed
+; Facts (positive rays), as catalysts: looked up as often as needed
 (def facts *{
   [(+parent tom bob)]
   [(+parent bob ann)]})
@@ -328,8 +345,7 @@ base observations `==`/`~=`; every checking macro must bottom out in them.
 the query is `-` and reactive. A rule head must be positive so the
 negative query can fuse with it: a rule written with a negative head
 can never answer a negative query. Facts and rules are marked `*`
-(catalysts) so the query can consult them without consuming them and any
-untouched fact does not linger in the result.
+(catalysts) so the query can use them as often as it needs.
 
 **Warning**: putting a positive premise in a rule (e.g.
 `[(+grandparent X Z) (-parent X Y) (+parent Y Z)]`) lets rule copies feed
@@ -343,9 +359,10 @@ query star:
 ; => (grandchild ann)
 ```
 
-Execution is **saturation** (all consequences at once, Datalog-like), not
-Prolog's ordered depth-first search: no clause order, no cut, and failed
-branches leave stuck residue stars instead of silently backtracking.
+Execution computes **all saturated diagrams** (all answers at once,
+Datalog-like), not Prolog's ordered depth-first search: no clause order,
+no cut. A branch that fails is a stuck diagram and leaves nothing in the
+result; `sgen trace` shows the stuck diagrams that were dropped.
 
 #### Pattern 2: Database Queries
 ```stellogen
@@ -363,8 +380,7 @@ branches leave stuck residue stars instead of silently backtracking.
 ```
 
 **Key**: Mark the database `*` (catalyst) so the query can look facts up
-without consuming them and any fact it doesn't touch stays out of the
-result.
+as often as it needs and the facts stay out of the result.
 
 #### Pattern 3: Recursive Computation
 ```stellogen
@@ -385,14 +401,13 @@ rules, and mark the rule set `*` so each recursive step can reuse it.
 #### Pattern 4: Pipelines with Nested exec
 ```stellogen
 (def s0 (+n0 0))                            ; base constellation
-(def s1 (exec [(-n0 X) (+n1 (s X))] #s0))   ; step 1: consumes s0
-(def s2 (exec [(-n1 X) (+n2 (s X))] #s1))   ; step 2: consumes s1
+(def s1 (exec [(-n0 X) (+n1 (s X))] #s0))   ; step 1: uses s0
+(def s2 (exec [(-n1 X) (+n2 (s X))] #s1))   ; step 2: uses s1
 (show #s2)                                  ; => (+n2 (s (s 0)))
 ```
 Each step is executed against the result of the previous one. Naming the
 steps is only for readability: `(exec c2 (exec c1 base))` says the same
-thing in one expression, with no refocusing between stages (an `exec`
-result is already reactive).
+thing in one expression (an `exec` result is already reactive).
 
 #### Pattern 5: Inequality Constraints
 ```stellogen
@@ -532,7 +547,7 @@ run file.sg`, because `dune exec` wraps the process and defeats `timeout`.
 ; spec binds like def but lands in the check phase on its own (no § needed)
 
 ; Macro for type assertion; the § sends call sites to the check phase.
-; Tested is reactive, Test a catalyst: it is consulted, not consumed
+; Tested is where execution starts, Test is a set of rules
 (macro (:: Tested Test)
   §(== (exec #Tested *#Test) ok))
 
@@ -616,19 +631,21 @@ dune test
 - **Reactive vs catalyst (`*`)** is CRITICAL - what's being computed vs the reusable rules computing it
 - Variables are **local to each star** - not shared between stars
 - The evaluator orchestrates term interactions, not traditional evaluation
-- Catalysts are **duplicated** during execution and dropped from the result;
-  reactive stars are **consumed** when they react, or **kept as is** when they never get the chance (no weakening)
+- Catalysts are **duplicated** during execution and are not part of the result;
+  a reactive star is used **at most once** per diagram
+- Only **saturated** diagrams are results: a diagram left with a ray whose
+  partner was taken or no longer unifies is stuck and dropped
 
 ### Common Mistakes When Writing Stellogen
 
 ❌ **Mistake 1**: Forgetting `*` on rules/facts that need to be reused
 ```stellogen
-; WRONG - add is reactive, so it is consumed after one recursive step
+; WRONG - add is reactive, so each of its stars can be used only once
 (def add {
   [(+add 0 Y Y)]
   [(-add X Y Z) (+add (s X) Y (s Z))]})
 (def query [(-add (s (s 0)) (s (s 0)) R) R])
-(exec #add #query)  ; Gets stuck: leftover query and partial rule, not a number
+(exec #add #query)  ; => {} : the diagram is stuck after one recursive step
 
 ; CORRECT - mark add a catalyst so each recursive step can reuse it
 (def add *{
@@ -675,7 +692,8 @@ dune test
 ```
 
 ### Debugging tips:
-- **Stuck or cluttered result?** Check whether a rule or fact that should be reused is missing its `*`
+- **Empty result `{}`?** Every diagram got stuck. Check whether a rule or fact that should be reused is missing its `*`, and use `sgen trace` to see which ray was left unlinked
+- **`execution did not finish within N steps`?** The constellation has infinitely many diagrams (or needs `--max-steps`)
 - **No interaction happening?** Verify polarity: need `+` and `-` to match, and check any `!X` guard is actually ground
 - **Variables not binding?** Remember: variables are local to each star
 - Use `(show ...)` to inspect intermediate results
@@ -731,7 +749,7 @@ a bob 0         ; Constants
                 ; (spec ...) is check-phase on its own
 
 ; Execution
-(exec c1 c2)    ; c1 and c2's reactive stars react freely; *-marked ones are catalysts
+(exec c1 c2)    ; saturated diagrams of c1 and c2 together; *-marked stars are rules
                 ; Staged execution: nest them, (exec c2 (exec c1 base))
 
 ; Utilities
@@ -759,8 +777,8 @@ FACTS (data)     = Positive rays (+), usually catalysts (*)
 QUERIES (goals)  = Negative rays (-), reactive (the default)
 RULES            = Stars with a POSITIVE head (conclusion) and
                    NEGATIVE premises, usually catalysts (*) too
-EXECUTION        = Saturation via star fusion (reactive/reactive,
-                   reactive/catalyst, or a star with itself)
+EXECUTION        = All saturated diagrams grown from the reactive
+                   stars (each used once), through the catalysts
 ```
 
 ### Typical Program Structure
@@ -781,5 +799,5 @@ EXECUTION        = Saturation via star fusion (reactive/reactive,
 
 ---
 
-*Last updated: 2026-07-15. All code examples in this file are verified to run against the current implementation.*
+*Last updated: 2026-12-25. All code examples in this file are verified to run against the current implementation.*
 *For current implementation details, always refer to `BASICS.md`, `KERNEL.md`, the wiki, and source code as the language evolves rapidly.*
