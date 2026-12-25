@@ -167,6 +167,25 @@ let make_handler state : Executor.event_handler =
       print_constellation (cyan "After:") result;
       Stdlib.Printf.printf "\n"
     | Silent | WebMode -> () )
+  | DiagramDropped { star; reason } -> (
+    match state.mode with
+    | Silent | WebMode -> ()
+    | Interactive | Batch -> (
+      match reason with
+      | Stuck rays ->
+        Stdlib.Printf.printf "\n%s %s\n  %s\n"
+          (bold (yellow "Dropped, stuck:"))
+          (string_of_star star)
+          (dim
+             (Printf.sprintf
+                "ray %s had a partner in the constellation as written and \
+                 stayed unlinked"
+                (String.concat ~sep:", " (List.map rays ~f:Int.to_string)) ) )
+      | ListedElsewhere ->
+        Stdlib.Printf.printf "\n%s %s\n  %s\n"
+          (bold (yellow "Dropped:"))
+          (string_of_star star)
+          (dim "its diagrams are grown from an earlier star") ) )
   | ExecutionDone result -> (
     match state.mode with
     | Silent | WebMode ->

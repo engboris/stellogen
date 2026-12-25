@@ -11,6 +11,8 @@
 
 (def cut [(-5 X) (-3 X)])
 
+; The cut is a rule (marked *): each slice uses its own copy. Only the
+; left slice has a saturated diagram, since the plus chose the left.
 (show (exec
-  { #plus #cut }
+  { #plus *#cut }
   #with))

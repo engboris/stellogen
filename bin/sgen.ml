@@ -73,33 +73,50 @@ let input_file_arg =
   let doc = "Input file to process." in
   Arg.(required & pos 0 (some string) None & info [] ~docv:"FILENAME" ~doc)
 
-let wrap f input_file =
+let wrap f max_steps input_file =
+  Option.iter max_steps ~f:(fun n -> Executor.max_steps := n);
   try Ok (f input_file) with e -> Error (`Msg (Exn.to_string e))
+
+let max_steps_arg =
+  let doc =
+    "Stop an execution that takes more than $(docv) linking steps and report \
+     it as an error. The default is 5000."
+  in
+  Arg.(value & opt (some int) None & info [ "max-steps" ] ~docv:"N" ~doc)
 
 let run_cmd =
   let doc = "Run the Stellogen program (run phase)" in
-  let term = Term.(const (wrap run) $ input_file_arg |> term_result) in
+  let term =
+    Term.(const (wrap run) $ max_steps_arg $ input_file_arg |> term_result)
+  in
   Cmd.v (Cmd.info "run" ~doc) term
 
 let check_cmd =
   let doc = "Evaluate the check phase of the Stellogen program" in
-  let term = Term.(const (wrap check) $ input_file_arg |> term_result) in
+  let term =
+    Term.(const (wrap check) $ max_steps_arg $ input_file_arg |> term_result)
+  in
   Cmd.v (Cmd.info "check" ~doc) term
 
 let eval_cmd =
   let doc = "Evaluate both phases of the Stellogen program (check, then run)" in
-  let term = Term.(const (wrap eval) $ input_file_arg |> term_result) in
+  let term =
+    Term.(const (wrap eval) $ max_steps_arg $ input_file_arg |> term_result)
+  in
   Cmd.v (Cmd.info "eval" ~doc) term
 
 let trace_cmd =
   let doc = "Run the Stellogen program with interactive execution trace" in
-  let term = Term.(const (wrap trace) $ input_file_arg |> term_result) in
+  let term =
+    Term.(const (wrap trace) $ max_steps_arg $ input_file_arg |> term_result)
+  in
   Cmd.v (Cmd.info "trace" ~doc) term
 
 let preprocess_cmd =
   let doc = "Show the preprocessed code" in
   let term =
-    Term.(const (wrap preprocess_only) $ input_file_arg |> term_result)
+    Term.(
+      const (wrap preprocess_only) $ const None $ input_file_arg |> term_result )
   in
   Cmd.v (Cmd.info "preprocess" ~doc) term
 

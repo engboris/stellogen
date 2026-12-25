@@ -1,0 +1,21 @@
+; Only saturated diagrams are results: a diagram that ends with a ray
+; which had a partner in the constellation as written, still unlinked,
+; is stuck and dropped.
+
+; a join that succeeds
+(show (exec [(-a X) (-b X) (r X)] *[(+a 1)] *[(+b 1)]))
+
+; a join that fails, in both orders of its rays
+(show (exec [(-a X) (-b X) (r X)] *[(+a 1)] *[(+b 2)]))
+(show (exec [(-b X) (-a X) (r X)] *[(+a 1)] *[(+b 2)]))
+
+; a reactive star is used once: the second request cannot be served
+(show (exec [(-a X) (-a Y) (pair X Y)] [(+a 1)]))
+(show (exec [(-a X) (-a Y) (pair X Y)] *[(+a 1)]))
+
+; a ray with no partner at all is free: it stays in the result
+(show (exec [(-a X) (-nothing X) (r X)] *[(+a 1)]))
+
+; two stars competing for one token, in both orders
+(show (exec { [(-tok) (-x) s] [(+x) (-tok) t] [(+tok)] }))
+(show (exec { [(+x) (-tok) t] [(-tok) (-x) s] [(+tok)] }))

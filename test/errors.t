@@ -192,3 +192,49 @@ Test import of a file that does not exist (the message is not shown here
 because the path it prints is written differently on each platform):
   $ sgen run errors/import_missing.sg 2>&1 | grep -c "failed to load file"
   1
+
+Step Limit
+----------
+
+Test that an execution with infinitely many diagrams stops with an error:
+  $ sgen run --max-steps 50 errors/step_limit.sg
+  error: execution did not finish within 50 steps
+    --> errors/step_limit.sg:2:7
+  
+      2 | (show (exec [(+c 0) out] *[(-c X) (+c (s X))]))
+        |       ^
+    hint: The constellation may have infinitely many diagrams. If it only needs more time, raise the limit with --max-steps.
+  
+  [1]
+
+Test that a check that does not terminate is a failed check, and that the
+items after it are still checked:
+  $ sgen check --max-steps 50 errors/step_limit_check.sg
+  error: execution did not finish within 50 steps
+    --> errors/step_limit_check.sg:5:6
+  
+      5 | §(== (exec #start #loop) ok)
+        |      ^
+    hint: The constellation may have infinitely many diagrams. If it only needs more time, raise the limit with --max-steps.
+  
+  error: assertion failed
+    --> errors/step_limit_check.sg:6:2
+  
+      6 | §(== a b)
+        |  ^
+  
+    Expected: b
+         Got: a
+  
+  [1]
+
+Test that a cyclic proof-structure is rejected by its MLL test:
+  $ sgen check errors/mll_cycle.sg
+  error: execution did not finish within 5000 steps
+    --> errors/mll_cycle.sg:10:1
+  
+     10 | (:: cyclic (⊗ a b))
+        | ^
+    hint: The constellation may have infinitely many diagrams. If it only needs more time, raise the limit with --max-steps.
+  
+  [1]

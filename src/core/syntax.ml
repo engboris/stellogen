@@ -66,6 +66,7 @@ type err =
   | UnknownID of string * source_location option * frame list
   | WrongPhaseID of string * phase * source_location option * frame list
   | ExprError of expr_err * source_location option * frame list
+  | StepLimit of int * source_location option * frame list
 
 (* skipped records the names of definitions the active phase did not
    evaluate, so a failed lookup can say "defined in the other phase"

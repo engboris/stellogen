@@ -1,0 +1,10 @@
+; The axiom links the two premises of a tensor: a cyclic proof-structure.
+; The test's path goes round the cycle without end, so the check fails.
+(use "../../examples/milkyway/prelude.sg")
+
+(spec (⊗ A B)
+  {*[(- (var A)) (- (var B)) (+ (⊗ A B))]
+   [(- (⊗ A B)) ok] *[(- (⊗ A B)) ok]})
+
+(object cyclic *[(+ (var a)) (+ (var b))])
+(:: cyclic (⊗ a b))
