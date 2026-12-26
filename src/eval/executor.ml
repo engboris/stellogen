@@ -172,6 +172,13 @@ type link =
   ; theta : substitution
   }
 
+(** What growing a partial diagram by one step gives *)
+type expansion =
+  | Maximal (* no ray can be linked *)
+  | Doomed of int (* this bound ray can never be linked *)
+  | Links of link list
+(* every link of the first linkable ray *)
+
 (* ============================================================
    Main Execution Loop
    ============================================================ *)
@@ -259,13 +266,12 @@ let exec ?on_event mcs : constellation =
   in
 
   (* Every way to link the first linkable ray of a partial diagram rooted
-     at reactive star [root]. None: no ray can be linked, the diagram is
-     maximal. A link to a reactive star of smaller index than [root] is
-     left out: that diagram is listed at the smaller index. *)
-  let expand ~root (p : partial) : link list option =
+     at reactive star [root]. A link to a reactive star of smaller index
+     than [root] is left out: that diagram is listed at the smaller index. *)
+  let expand ~root (p : partial) : expansion =
     let bans = p.star.bans in
     let rec per_ray ray_idx before = function
-      | [] -> None
+      | [] -> Maximal
       | r :: rest when not (candidate_ray r) ->
         per_ray (ray_idx + 1) (r :: before) rest
       | r :: rest ->
@@ -349,9 +355,23 @@ let exec ?on_event mcs : constellation =
               } ) )
         in
         let links = internal @ with_reactives @ with_catalysts in
-        if List.is_empty links && not !listed_elsewhere then
-          per_ray (ray_idx + 1) (r :: before) rest
-        else Some links
+        if (not (List.is_empty links)) || !listed_elsewhere then Links links
+        else if
+          (* A bound ray with no partner left, guards and constraints
+             set aside: none can appear later, since every ray still to
+             come is an instance of a ray tried here. The diagram cannot
+             be saturated. *)
+          List.nth_exn p.must ray_idx
+          && (not
+                (List.exists other ~f:(fun r' ->
+                   Option.is_some (raymatcher r r') ) ) )
+          && (not (List.exists catalysts ~f:(has_partner_in r)))
+          && not
+               (Array.existsi reactives ~f:(fun j t ->
+                  (not (List.mem p.used j ~equal:Int.equal))
+                  && has_partner_in r t ) )
+        then Doomed ray_idx
+        else per_ray (ray_idx + 1) (r :: before) rest
     in
     per_ray 0 [] p.star.content
   in
@@ -370,7 +390,11 @@ let exec ?on_event mcs : constellation =
       | [] -> ()
       | p :: rest -> (
         match expand ~root p with
-        | None ->
+        | Doomed ray_idx ->
+          emit (fun () ->
+            DiagramDropped { star = p.star; reason = Stuck [ ray_idx ] } );
+          grow rest
+        | Maximal ->
           let open_rays =
             List.filter_mapi p.must ~f:(fun k m -> Option.some_if m k)
           in
@@ -379,7 +403,7 @@ let exec ?on_event mcs : constellation =
             emit (fun () ->
               DiagramDropped { star = p.star; reason = Stuck open_rays } );
           grow rest
-        | Some links ->
+        | Links links ->
           let next = List.map links ~f:(fun l -> l.grown) @ rest in
           if List.is_empty links then
             emit (fun () ->

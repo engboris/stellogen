@@ -56,6 +56,12 @@ Star order does not change the result of exec:
   { [left] [right] }
   { [left] [right] }
   { [left] [right] }
+  {}
+  {}
+  {}
+  {}
+  {}
+  {}
 
 Only saturated diagrams are results:
   $ sgen run syntax/saturation.sg

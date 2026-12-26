@@ -233,12 +233,22 @@ star, its **root**:
 4. A link to a reactive star numbered below the root is not followed:
    every diagram containing that star is grown from it or from a lower
    one. This lists each diagram once, at its lowest reactive star.
-5. A partial diagram with no link left is finished: it is a result if it
+5. A partial diagram holding a bound ray that no ray could be linked to
+   any more (guards and constraints set aside) is dropped at once: it
+   cannot become saturated, and growing it further could go on without
+   end.
+6. A partial diagram with no link left is finished: it is a result if it
    is saturated, and is dropped if it is stuck.
 
 Which ray is taken in step 3 does not change the set of saturated
 diagrams, since every bound ray of a saturated diagram ends up linked
-whatever the order.
+whatever the order. It can change the number of steps taken, so an
+execution close to the step limit may finish in one order and be stopped
+in another.
+
+Maximal diagrams that are not saturated are deliberately left out. They
+cannot be enumerated this way: which of them is reached depends on the
+ray taken in step 3, and so on the order of the stars.
 
 **Starting star and rules.** The reading inherited from the geometry of
 interaction is the special case with a single reactive star: the
