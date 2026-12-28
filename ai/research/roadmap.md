@@ -116,6 +116,21 @@ The thesis defines three success criteria for MLL (finite normal form, a
 single star, exactly the star of roots). None is implemented; the prelude's
 "residue equals `ok`" is laxer than all three.
 
+**Status, 2026-12-25.** The cause was the way the example was written,
+not a missing kernel feature. The thesis's interactive execution `Φ ⊢ Ψ`
+has a starting star `Ψ` that is also among the duplicable stars `Φ`. With
+`exec` computing saturated diagrams (see 2.2), that is written with
+today's marks: one reactive starting star, and every star, that one
+included, supplied as a catalyst. `mll.sg` is rewritten that way. A cyclic
+structure then has infinitely many diagrams and its check fails at the
+step limit (`test/errors/mll_cycle.sg`); the cyclic and disconnected
+linking above is rejected the same way; the identity and the swap are
+accepted. The reduced program above still prints `ok`, because it is
+written with every star reactive: the old style is not sound and nothing
+prevents writing it. Still open: empty stars are dropped unconditionally,
+none of the thesis's three criteria is implemented, and rejection by step
+limit is a bounded search, not a proof of non-termination.
+
 ### 2.2 Results depend on the order of stars
 
 ```stellogen
@@ -130,6 +145,18 @@ thesis's interactive execution has no reactive-reactive fusion at all (its
 interaction space is linear and only meets the reference constellation), so
 there is no semantics to fall back on: this one has to be designed.
 
+**Status, 2026-12-25: solved.** `exec` now computes the thesis's abstract
+execution restricted by the marks: the saturated diagrams that contain a
+reactive star, where a reactive star occurs at most once in a diagram and
+a catalyst any number of times. A diagram is saturated when every ray
+that had a partner in the constellation as written is linked; a stuck
+diagram is not a result. Both programs above print `{ [(l 1)] [(l 2)] }`.
+Non-determinism is several diagrams side by side, as in the thesis;
+committing to one alternative (the thesis's `pick`) is not implemented.
+`KERNEL.md` 1.6 has the definition. A consequence: failed branches no
+longer leave stuck stars, so the `kill` stages of `nfa.sg` and `npda.sg`
+are gone.
+
 ### 2.3 A verdict can be forged, and a check can hang
 
 ```stellogen
@@ -142,6 +169,10 @@ there is no semantics to fall back on: this one has to be designed.
 
 The first is the shape lesson in five lines. The second means any checked
 object can hang the checker; there is no step bound.
+
+**Status, 2026-12-25.** The second is fixed: an execution stops after
+5000 linking steps (`--max-steps`), and in the check phase that is a
+failed item. The first is unchanged.
 
 ### 2.4 The documentation disagrees with the code
 
@@ -185,7 +216,10 @@ object can hang the checker; there is no step bound.
 Size: small, a few weeks. Nothing else should start before this.
 
 **0.1 Decide how incorrectness becomes visible.** This is the decision 2.1
-needs, and it is a semantics decision, not a patch.
+needs, and it is a semantics decision, not a patch. *Decided 2026-12-25:
+as in the thesis, a cycle unfolds into infinitely many diagrams, and the
+step limit turns that into a failed check (see the status under 2.1). The
+points below on empty stars and on the strict criterion remain.*
 
 - Recommendation: an internal cut must not vanish silently. Either leave the
   star stuck, or replace the cancelled pair by a visible marker. The thesis
@@ -198,7 +232,8 @@ needs, and it is a semantics decision, not a patch.
 - Done when: the commented case in `mll.sg` is an active test that fails for
   the right reason, and the wrong linking of 2.1 is rejected.
 
-**0.2 Decide reactive branching.** Options, in order of preference:
+**0.2 Decide reactive branching.** *Done 2026-12-25 with option 1, see the
+status under 2.2.* Options, in order of preference:
 
 1. make it order-independent (all branches, with a stated rule for who is
    consumed);

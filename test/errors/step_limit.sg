@@ -1,0 +1,2 @@
+; A rule that feeds itself: infinitely many diagrams
+(show (exec [(+c 0) out] *[(-c X) (+c (s X))]))

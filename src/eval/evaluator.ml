@@ -230,6 +230,7 @@ let trace_of_err : err -> frame list = function
   | UnknownID (_, _, trace) -> trace
   | WrongPhaseID (_, _, _, trace) -> trace
   | ExprError (_, _, trace) -> trace
+  | StepLimit (_, _, trace) -> trace
 
 (* Render the chain of #calls that were unwound to reach where the error
    originated, outermost call first. Empty when the error surfaced without
@@ -306,6 +307,15 @@ let pp_err error : (string, err) Result.t =
         ~message:"identifier not visible in this phase"
         ~location:(Option.map location ~f:to_terminal_loc)
         ~hint
+    | StepLimit (limit, location, _) ->
+      Terminal.format_error_at_location_opt
+        ~message:
+          (Printf.sprintf "execution did not finish within %d steps" limit)
+        ~location:(Option.map location ~f:to_terminal_loc)
+        ~hint:
+          (Some
+             "The constellation may have infinitely many diagrams. If it only \
+              needs more time, raise the limit with --max-steps." )
     | ExprError (expr_error, location, _) ->
       let error_msg, hint =
         match expr_error with
@@ -387,6 +397,7 @@ let fill_error_location (loc : source_location) : err -> err = function
   | UnknownID (id, None, trace) -> UnknownID (id, Some loc, trace)
   | WrongPhaseID (id, p, None, trace) -> WrongPhaseID (id, p, Some loc, trace)
   | ExprError (e, None, trace) -> ExprError (e, Some loc, trace)
+  | StepLimit (n, None, trace) -> StepLimit (n, Some loc, trace)
   | other -> other
 
 (* Prepend the frame for a #call that's about to be unwound, so an error
@@ -397,6 +408,7 @@ let push_frame (frame : frame) : err -> err = function
   | UnknownID (id, loc, trace) -> UnknownID (id, loc, frame :: trace)
   | WrongPhaseID (id, p, loc, trace) -> WrongPhaseID (id, p, loc, frame :: trace)
   | ExprError (e, loc, trace) -> ExprError (e, loc, frame :: trace)
+  | StepLimit (n, loc, trace) -> StepLimit (n, loc, frame :: trace)
 
 let phase_active (active : phase) (item : item_phase) : bool =
   match (item, active) with
@@ -441,7 +453,7 @@ let rec eval_sgen_expr ?(trace_cfg : Tracer.trace_config option = None)
           Ok (env_new, result :: results) )
     in
     Ok (env', func "%group" (List.rev eval_terms))
-  | Exec (e, loc) ->
+  | Exec (e, loc) -> (
     let* env', eval_e = eval_sgen_expr ~trace_cfg ~phase env e in
     let eval_constellation = constellation_of_term eval_e in
     (* Set location in trace config if available *)
@@ -455,11 +467,12 @@ let rec eval_sgen_expr ?(trace_cfg : Tracer.trace_config option = None)
       in
       Tracer.set_trace_location cfg (Some lsc_loc)
     | _ -> () );
-    let result_constellation =
-      Tracer.exec ~trace:trace_cfg eval_constellation
-      |> Marked.make_reactive_all
-    in
-    Ok (env', term_of_constellation result_constellation)
+    (* An execution that runs past the step limit is an error, and in the
+       check phase a failed item: a non-terminating check fails closed *)
+    match Tracer.exec ~trace:trace_cfg eval_constellation with
+    | exception Executor.Step_limit limit -> Error (StepLimit (limit, loc, []))
+    | result ->
+      Ok (env', term_of_constellation (Marked.make_reactive_all result)) )
   | Catalyst e ->
     let* env', eval_e = eval_sgen_expr ~trace_cfg ~phase env e in
     let catalyst_constellation =
@@ -628,7 +641,7 @@ let eval_program_check (p : program) : env * err list =
         if phase_active Check item_phase then
           match eval_sgen_expr ~phase:Check env x with
           | Ok (env', _) -> Continue_or_stop.Continue (env', errors)
-          | Error ((ExpectError _ | MatchError _) as e) ->
+          | Error ((ExpectError _ | MatchError _ | StepLimit _) as e) ->
             Continue_or_stop.Continue (env, e :: errors)
           | Error e -> Continue_or_stop.Stop (env, e :: errors)
         else

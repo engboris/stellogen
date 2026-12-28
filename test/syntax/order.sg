@@ -3,3 +3,18 @@
 (show (exec { [(+tok)] [(-tok) left] [(-tok) right] }))
 (show (exec { [(-tok) left] [(+tok)] [(-tok) right] }))
 (show (exec { [(-tok) left] [(-tok) right] [(+tok)] }))
+
+; A ray with two possible partners (issue #203). The diagram that links
+; the cut to both positive stars leaves a (+a 2 X) whose partner is
+; taken: it is stuck. The diagram that closes the cut on one star has no
+; free ray. So the result is empty, in every order.
+(show (exec { [(+a 0 X) (+a 2 X)] [(+a 1 X) (+a 2 X)] [(-a 0 X) (-a 2 X)] }))
+(show (exec { [(+a 1 X) (+a 2 X)] [(+a 0 X) (+a 2 X)] [(-a 0 X) (-a 2 X)] }))
+(show (exec { [(-a 0 X) (-a 2 X)] [(+a 0 X) (+a 2 X)] [(+a 1 X) (+a 2 X)] }))
+(show (exec { [(+a 0 X) (+a 2 X)] [(-a 0 X) (-a 2 X)] [(+a 1 X) (+a 2 X)] }))
+
+; Ray order does not decide termination either: linking (-a 0 X) to the
+; catalyst leaves (+a 0 Y) without any partner, so that diagram is
+; dropped at once instead of growing through the catalyst without end.
+(show (exec { [(-a 0 X) (-a 1 0) (+a 0 Y)] [(+a 1 X)] *[(-a 2 Y) (-a 2 X) (+a X X)] }))
+(show (exec { [(+a 0 Y) (-a 1 0) (-a 0 X)] [(+a 1 X)] *[(+a X X) (-a 2 X) (-a 2 Y)] }))

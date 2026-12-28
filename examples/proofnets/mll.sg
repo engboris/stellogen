@@ -80,9 +80,11 @@
 
 ;    becomes
 
+(def start [(+3 X) (+(⊗ 4 5) [l|X])])
+
 (def x {
   [(+(⅋ 1 2) [l|X]) (+(⅋ 1 2) [r|X])]
-  [(+3 X) (+(⊗ 4 5) [l|X])]
+  #start
   [(+(⊗ 4 5) [r|X]) (+6 X)]
   [(-(⅋ 1 2) X) (-(⊗ 4 5) X)]
 })
@@ -114,8 +116,13 @@
 ;
 ;   [3, 6]
 ;
-; This corresponds to the following execution in stellogen
-(~= (exec #x) [(+3 X) (+6 X)])
+; This corresponds to the following execution in stellogen.
+; Cut-elimination follows a path through the proof-structure. The path
+; starts from the axiom holding the free endpoint 3, and every star of
+; the proof-structure, that axiom included, is a rule (marked *) which
+; the path may use as many times as it needs. The single cut star is
+; used twice here: once for the left premises, once for the right ones.
+(~= (exec #start *#x) [(+3 X) (+6 X)])
 
 ; as for the proof of identity (A ⊗ B) -o (A ⊗ B):
 ;
@@ -144,19 +151,21 @@
 ; Specification with four tests returning [ok] when interacting
 ; with a constellation having the shape of a proof of
 ; (_ ⊗ _) ⊸ (_ ⊗ _)
+; Each test has one starting star, the one holding ok. Every star of
+; the test, that one included, is also a rule (marked *).
 (spec (⊸ (⊗ A B) (⊗ C D))
-  {[(- (var A)) (- (var B)) (+ (⊗ A B))]
-   [(- (var C))] [(- (var D)) (+ (⅋ C D))]
-   [(- (⊗ A B)) ok] [(- (⅋ C D))]}
-  {[(- (var A)) (- (var B)) (+ (⊗ A B))]
-   [(- (var C))] [(- (var D)) (+ (⅋ C D))]
-   [(- (⊗ A B))] [ok (- (⅋ C D))]}
-  {[(- (var A)) (- (var B)) (+ (⊗ A B))]
-   [(- (var D))] [(- (var C)) (+ (⅋ C D))]
-   [(- (⊗ A B)) ok] [(- (⅋ C D))]}
-  {[(- (var A)) (- (var B)) (+ (⊗ A B))]
-   [(- (var D))] [(- (var C)) (+ (⅋ C D))]
-   [(- (⊗ A B))] [ok (- (⅋ C D))]})
+  {*[(- (var A)) (- (var B)) (+ (⊗ A B))]
+   *[(- (var C))] *[(- (var D)) (+ (⅋ C D))]
+   [(- (⊗ A B)) ok] *[(- (⊗ A B)) ok] *[(- (⅋ C D))]}
+  {*[(- (var A)) (- (var B)) (+ (⊗ A B))]
+   *[(- (var C))] *[(- (var D)) (+ (⅋ C D))]
+   *[(- (⊗ A B))] [ok (- (⅋ C D))] *[ok (- (⅋ C D))]}
+  {*[(- (var A)) (- (var B)) (+ (⊗ A B))]
+   *[(- (var D))] *[(- (var C)) (+ (⅋ C D))]
+   [(- (⊗ A B)) ok] *[(- (⊗ A B)) ok] *[(- (⅋ C D))]}
+  {*[(- (var A)) (- (var B)) (+ (⊗ A B))]
+   *[(- (var D))] *[(- (var C)) (+ (⅋ C D))]
+   *[(- (⊗ A B))] [ok (- (⅋ C D))] *[ok (- (⅋ C D))]})
 
 ; Check if the constellation satisfies the specification.
 ; The adapters are shared objects consumed by the typing below.
@@ -167,7 +176,9 @@
   [(-(⊗ 3 4) [r|X]) (+ (var d))]
 })
 
-(object proof?+adapters (exec #proof? #adapters))
+; The tested constellation is marked *: its stars are rules too, used
+; by the path that starts in each test.
+(object proof?+adapters *(exec #proof? #adapters))
 (:: proof?+adapters (⊸ (⊗ a b) (⊗ c d)))
 
 ;  ========================================================
@@ -175,10 +186,13 @@
 ;  ========================================================
 
 (spec (⊗ A B)
-  {[(- (var A)) (- (var B)) (+ (⊗ A B))]
-   [(- (⊗ A B)) ok]})
+  {*[(- (var A)) (- (var B)) (+ (⊗ A B))]
+   [(- (⊗ A B)) ok] *[(- (⊗ A B)) ok]})
 
 (object proof? [(+1 X) (+2 X)])
 (object adapters { [(-1 X) (+ (var a))] [(-2 X) (+ (var b))] })
-(object proof?+adapters (exec #proof? #adapters))
+(object proof?+adapters *(exec #proof? #adapters))
+; The axiom links the two premises of the tensor: a cycle. The path
+; goes round it without end, so the check stops at the step limit and
+; fails (test/errors/mll_cycle.sg tests that).
 ;(:: proof?+adapters (⊗ a b)) ; does not typecheck

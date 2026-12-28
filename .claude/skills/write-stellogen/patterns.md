@@ -80,11 +80,12 @@ terms):
 
 ### Reactive stars and catalysts
 
-- **Reactive** (no mark): exists once, consumed when it fuses. This is
-  what is being computed: the data, the query, the net.
-- **Catalyst** (`*`): copied fresh at each use, never reacts on its own or
-  with another catalyst, and is dropped from the result. This is how it is
-  computed: rules, facts, tables, tests.
+- **Reactive** (no mark): used at most once in a given interaction, and
+  where every interaction starts. This is what is being computed: the
+  data, the query, the starting point of a path.
+- **Catalyst** (`*`): copied fresh at each use, does nothing on its own,
+  and is not part of the result. This is how it is computed: rules,
+  facts, tables, tests.
 
 ```stellogen
 (def add {
@@ -97,37 +98,52 @@ terms):
 (== (exec *#add #query) (s (s (s (s 0)))))
 ```
 
-Without the `*`, the rule is consumed by its first use and the result is a
-stuck query next to a partial rule. With `*` on both, nothing reacts and
-the result is `{}`.
+Without the `*`, the rule can be used once: the computation is stuck after
+one step and the result is `{}`. With `*` on both, nothing starts and the
+result is `{}` too.
 
 ### What execution does
 
-- A reactive ray fuses with a dual ray of another reactive star, of a
-  catalyst, or of its own star (an internal cut).
-- When a reactive ray has several partners among catalysts, execution
-  branches and keeps one star per partner.
-- It stops at **saturation**, when no fusion is possible. The result is
-  the remaining reactive stars.
-- A constellation without catalysts always terminates. Divergence needs a
-  catalyst that keeps feeding a computation.
+- A **diagram** plugs stars together from a reactive star: each ray is
+  linked to a dual ray of another reactive star, of a fresh copy of a
+  catalyst, or of the diagram itself. A reactive star appears at most
+  once in a diagram.
+- A ray is **bound** when some ray of the constellation as written could
+  be linked to it, and **free** otherwise.
+- A diagram is **saturated** when all its bound rays are linked. The
+  result is one star per saturated diagram, made of its free rays.
+- A diagram that cannot go on and still has a bound ray is **stuck**: it
+  leaves nothing. `sgen trace` shows it being dropped.
+- When a ray has several partners there are several diagrams, all in the
+  result. The order of stars and rays does not matter.
+- A constellation without catalysts always terminates. With catalysts
+  there may be infinitely many diagrams: execution stops with an error
+  after 5000 linking steps (`--max-steps N`).
 
 ```stellogen
 ; branching over a catalyst: one result per fact
 (show (exec *{[(+n 1)] [(+n 2)]} [(-n X) (got X)]))
 ; { [(got 1)] [(got 2)] }
 
-; a query with no matching fact is left as it is
+; a ray that no fact could ever match is free: it stays
 (show (exec *[(+parent tom bob)] [(-parent ann Z) (result Z)]))
 ; [(-parent ann Z) (result Z)]
 
-; everything consumed: the empty constellation
-(== (exec [(+f a)] [(-f a)]) {})
-```
+; a join that fails is stuck: nothing is left
+(show (exec *{[(+a 1)] [(+b 2)]} [(-a X) (-b X) (r X)]))
+; {}
 
-Do not let several reactive stars compete for the same reactive star: one
-of them wins, and which one depends on the order of the stars. Make the
-shared star a catalyst.
+; no free ray: the empty constellation
+(== (exec [(+f a)] [(-f a)]) {})
+
+; two stars wanting the same reactive star: one diagram each
+(show (exec { [(+tok)] [(-tok) left] [(-tok) right] }))
+; { [left] [right] }
+
+; a reactive star serves one request, a catalyst serves both
+(show (exec [(-f X) (-f Y) (pair X Y)] [(+f a)]))    ; {}
+(show (exec [(-f X) (-f Y) (pair X Y)] *[(+f a)]))   ; (pair a a)
+```
 
 ### Ground guards
 
@@ -275,12 +291,10 @@ a catalyst.
   #(if read 1 on q0 then q0)
   #(if read 0 on q1 then q2)})
 
-; runs that did not reach acceptance leave a stuck configuration:
-; a last stage absorbs them
-(def kill (-a _ _))
-
-(show (exec (exec (+i [0 0 0]) *#a) *#kill))   ; accept
-(show (exec (exec (+i [0 1 0]) *#a) *#kill))   ; {}
+; a run that does not reach acceptance is a stuck diagram: it leaves
+; nothing, so no cleanup stage is needed
+(show (exec (+i [0 0 0]) *#a))   ; accept
+(show (exec (+i [0 1 0]) *#a))   ; {}
 ```
 
 More stacks in the configuration give stronger machines:
@@ -333,7 +347,8 @@ A record is a constellation of fields; access is a query against it.
 
 A type is a set of tests. An object has the type when its interaction
 with each test leaves exactly `ok`. The judgment is a user macro; the
-prelude provides `::*` (test as a catalyst) and `::` (test consumed).
+prelude provides `::*` (test as a catalyst) and `::` (no mark added: the
+tested constellation and each test carry their own).
 
 ```stellogen
 (use "milkyway/prelude.sg")
@@ -358,8 +373,9 @@ Several constellations after the name make a **galaxy**: the object must
 pass each of them separately. Several bare stars make one constellation.
 
 When a check fails, `sgen check` prints the expected and the actual
-result and exits with a non-zero status. A check can also fail to
-terminate: keep tested objects ground when the test is recursive.
+result and exits with a non-zero status. A check with infinitely many
+diagrams fails at the step limit: keep tested objects ground when the
+test is recursive.
 
 ### Pattern: proof structures (MLL)
 
@@ -370,25 +386,32 @@ terminate: keep tested objects ground when the test is recursive.
 - Under a connective, an atom is addressed by its path from the
   conclusion: `[l|X]` for the left premise, `[r|X]` for the right one.
 - A **cut** is a binary negative star: `[(-7 X) (-8 X)]`.
-- **Cut elimination is execution** of the whole structure, with no
-  catalyst: every star is used exactly once.
+- **Cut elimination is a path through the structure.** The path starts
+  from one axiom (the reactive star) and every star of the structure,
+  that axiom included, is a rule (a catalyst): a cut star is used once
+  per pair of premises.
 
 ```stellogen
 ; axiom above a par, two axioms around a tensor, and a cut between them
+(def start [(+3 X) (+(⊗ 4 5) [l|X])])
+
 (def x {
   [(+(⅋ 1 2) [l|X]) (+(⅋ 1 2) [r|X])]
-  [(+3 X) (+(⊗ 4 5) [l|X])]
+  #start
   [(+(⊗ 4 5) [r|X]) (+6 X)]
   [(-(⅋ 1 2) X) (-(⊗ 4 5) X)]})
 
-(~= (exec #x) [(+3 X) (+6 X)])
+(~= (exec #start *#x) [(+3 X) (+6 X)])
 ```
 
 Typing a structure follows three steps, all in that file: a `spec` with
 one test per switching, an **adapter** that renames the structure's
 addresses to the variables the tests use, and `::` on the adapted
-structure. The check in that file is a demonstration, not a complete
-correctness criterion: do not claim more for it than the file does.
+structure. Marks follow the same reading: in each test the star holding
+`ok` is the starting star (written once unmarked and once under `*`),
+every other star of the test is a catalyst, and the tested structure is
+a catalyst. A structure with a cycle then has infinitely many diagrams
+and its check fails at the step limit (`test/errors/mll_cycle.sg`).
 
 ### Pattern: linear lambda calculus
 
@@ -413,22 +436,27 @@ and output.
 
 ## Cleaning Results
 
-Stuck stars are both the main nuisance and the only error report, so
-remove them deliberately, as a last stage:
+Stuck diagrams are dropped by `exec`, so a failed branch needs no
+cleanup. What can remain is a **free** polarised ray: one that no ray of
+the constellation could match. To remove such rays deliberately, add a
+last stage:
 
-- `(def kill (-a _ _))` is a star that absorbs any leftover `+a` ray of
-  that arity;
+- `(def kill (-a _ _))` is a star that absorbs any `+a` ray of that
+  arity;
 - `(exec (exec ...) *#kill)` applies it to the result of the computation.
 
 ## Debugging
 
-- **Stuck star in the result**: a ray found no partner. Check the
-  polarity, the arity, and whether a `!X` guard is still waiting.
-- **Rule used once, then stuck**: the rule is missing its `*`.
-- **`{}` when a result was expected**: everything is a catalyst, or
-  everything was consumed.
-- **A result that changes when stars are reordered**: several reactive
-  stars compete for the same one.
+- **Polarised ray in the result**: no ray of the constellation could
+  match it. Check the name, the polarity, the arity and the constants.
+- **`{}` when a result was expected**: every diagram got stuck, or
+  everything is a catalyst. Run `sgen trace file.sg`: each dropped
+  diagram is printed with the ray left unlinked. Usual causes: a rule
+  missing its `*`, a join that fails, a `!X` guard that never becomes
+  ground.
+- **`execution did not finish within N steps`**: infinitely many
+  diagrams. A recursion with no base case reached, or a path going round
+  a cycle.
 - **No output and no end**: a catalyst keeps feeding the computation. Look
   for a rule with a positive premise, or a query that is not ground enough
   for a recursive rule.

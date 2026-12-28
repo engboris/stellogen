@@ -5,7 +5,10 @@
  * reactive star. A diagram plugs stars together along dual, unifiable,
  * eligible rays. In one diagram a reactive star occurs at most once and
  * a catalyst any number of times. A diagram is maximal when none of its
- * remaining rays can be linked.
+ * remaining rays can be linked. It is saturated, and only then a result,
+ * when every ray that had a partner in the constellation as written has
+ * been linked: a diagram that ends with such a ray still open is stuck
+ * and is dropped.
  *
  * Diagrams are grown from a root reactive star, one ray at a time: the
  * first linkable ray of a partial diagram is linked in every possible
@@ -15,6 +18,9 @@
  * not depend on the order of the stars. Each diagram is listed once,
  * at its reactive star of least index. A ray holding a non-ground guard
  * (%!) cannot be linked until the guarded position becomes ground.
+ *
+ * Execution stops with Step_limit after max_steps linking steps: a
+ * constellation with infinitely many diagrams does not terminate.
  *)
 
 open Base
@@ -44,6 +50,15 @@ type fusion_candidate =
 (** Configuration for execution *)
 type exec_config = { mutable var_counter : int }
 
+(** Why a diagram is left out of the result *)
+type drop_reason =
+  | Stuck of int list
+    (* these rays had a partner in the constellation as written and
+       stayed unlinked *)
+  | ListedElsewhere
+(* every way to go on adds a reactive star of smaller index, and the
+   resulting diagrams are grown from that star *)
+
 (** Observable events during execution (for tracing) *)
 type exec_event =
   | StepStart of
@@ -55,6 +70,10 @@ type exec_event =
   | StepComplete of
       { step : int
       ; result : constellation
+      }
+  | DiagramDropped of
+      { star : star
+      ; reason : drop_reason
       }
   | ExecutionDone of constellation
 
@@ -135,10 +154,13 @@ let find_partner_matches ~repl1 ~repl2 (source_ray : ray) (partner : star) :
 
 (** A diagram under construction, already contracted into one star. [used] holds
     the indices of the reactive stars it contains: each may occur only once in a
-    diagram. *)
+    diagram. [must] says, ray by ray, whether the ray had a partner in the
+    constellation as written: the diagram is saturated once no such ray is left.
+*)
 type partial =
   { star : star
   ; used : int list
+  ; must : bool list
   }
 
 (** One way of linking the selected ray of a partial diagram *)
@@ -150,9 +172,22 @@ type link =
   ; theta : substitution
   }
 
+(** What growing a partial diagram by one step gives *)
+type expansion =
+  | Maximal (* no ray can be linked *)
+  | Doomed of int (* this bound ray can never be linked *)
+  | Links of link list
+(* every link of the first linkable ray *)
+
 (* ============================================================
    Main Execution Loop
    ============================================================ *)
+
+(** Raised when an execution takes more linking steps than [max_steps] *)
+exception Step_limit of int
+
+(** Largest number of linking steps one execution may take *)
+let max_steps = ref 5_000
 
 let exec ?on_event mcs : constellation =
   let config = { var_counter = 0 } in
@@ -170,6 +205,39 @@ let exec ?on_event mcs : constellation =
   let catalysts = List.rev catalysts in
   let reactives = Array.of_list (List.rev seeded @ List.rev plain) in
   let n = Array.length reactives in
+
+  let drop k l = List.filteri l ~f:(fun i _ -> i <> k) in
+
+  (* Whether each ray of a star has a partner in the constellation as
+     written: a dual, unifiable ray in another star, in a fresh copy of a
+     catalyst, or (for a reactive star) elsewhere in the star itself.
+     Guards are ignored here: a guarded ray that never becomes ground
+     leaves its diagram stuck. *)
+  let has_partner_in (r : ray) (t : star) =
+    let repl1, used1 = injective_renaming 0 [ r ] in
+    let repl2, _ = injective_renaming used1 t.content in
+    List.exists t.content ~f:(fun q ->
+      Option.is_some (raymatcher (repl1 r) (repl2 q)) )
+  in
+  let partners_as_written ~(reactive_idx : int option) (s : star) : bool list =
+    List.mapi s.content ~f:(fun k r ->
+      is_polarised r
+      && ( Option.is_some reactive_idx
+           && List.existsi s.content ~f:(fun k2 q ->
+             k2 <> k && Option.is_some (raymatcher r q) )
+         || List.exists catalysts ~f:(has_partner_in r)
+         || Array.existsi reactives ~f:(fun j t ->
+           (not (Option.equal Int.equal reactive_idx (Some j)))
+           && has_partner_in r t ) ) )
+  in
+  let reactive_must =
+    Array.mapi reactives ~f:(fun i s ->
+      partners_as_written ~reactive_idx:(Some i) s )
+  in
+  let catalyst_must =
+    Array.of_list
+      (List.map catalysts ~f:(partners_as_written ~reactive_idx:None))
+  in
 
   (* Every fusion of [source_ray] with a ray of one fresh copy of
      [partner]: (partner_ray_idx, theta, fused star) per match *)
@@ -198,13 +266,12 @@ let exec ?on_event mcs : constellation =
   in
 
   (* Every way to link the first linkable ray of a partial diagram rooted
-     at reactive star [root]. None: no ray can be linked, the diagram is
-     maximal. A link to a reactive star of smaller index than [root] is
-     left out: that diagram is listed at the smaller index. *)
-  let expand ~root (p : partial) : link list option =
+     at reactive star [root]. A link to a reactive star of smaller index
+     than [root] is left out: that diagram is listed at the smaller index. *)
+  let expand ~root (p : partial) : expansion =
     let bans = p.star.bans in
     let rec per_ray ray_idx before = function
-      | [] -> None
+      | [] -> Maximal
       | r :: rest when not (candidate_ray r) ->
         per_ray (ray_idx + 1) (r :: before) rest
       | r :: rest ->
@@ -228,7 +295,11 @@ let exec ?on_event mcs : constellation =
                 in
                 if coherent_bans fused.bans then
                   Some
-                    { grown = { p with star = fused }
+                    { grown =
+                        { p with
+                          star = fused
+                        ; must = drop j (drop ray_idx p.must)
+                        }
                     ; ray_idx
                     ; partner = InternalCut
                     ; partner_ray_idx = (if j < ray_idx then j else j + 1)
@@ -252,7 +323,13 @@ let exec ?on_event mcs : constellation =
                  end
                  else
                    List.map fusions ~f:(fun (partner_ray_idx, theta, star) ->
-                     { grown = { star; used = j :: p.used }
+                     { grown =
+                         { star
+                         ; used = j :: p.used
+                         ; must =
+                             drop ray_idx p.must
+                             @ drop partner_ray_idx reactive_must.(j)
+                         }
                      ; ray_idx
                      ; partner = WithReactive j
                      ; partner_ray_idx
@@ -264,7 +341,13 @@ let exec ?on_event mcs : constellation =
           List.concat_mapi catalysts ~f:(fun i c ->
             List.map (fuse_with ~source_ray:r ~other ~bans c)
               ~f:(fun (partner_ray_idx, theta, star) ->
-              { grown = { p with star }
+              { grown =
+                  { p with
+                    star
+                  ; must =
+                      drop ray_idx p.must
+                      @ drop partner_ray_idx catalyst_must.(i)
+                  }
               ; ray_idx
               ; partner = WithCatalyst i
               ; partner_ray_idx
@@ -272,9 +355,23 @@ let exec ?on_event mcs : constellation =
               } ) )
         in
         let links = internal @ with_reactives @ with_catalysts in
-        if List.is_empty links && not !listed_elsewhere then
-          per_ray (ray_idx + 1) (r :: before) rest
-        else Some links
+        if (not (List.is_empty links)) || !listed_elsewhere then Links links
+        else if
+          (* A bound ray with no partner left, guards and constraints
+             set aside: none can appear later, since every ray still to
+             come is an instance of a ray tried here. The diagram cannot
+             be saturated. *)
+          List.nth_exn p.must ray_idx
+          && (not
+                (List.exists other ~f:(fun r' ->
+                   Option.is_some (raymatcher r r') ) ) )
+          && (not (List.exists catalysts ~f:(has_partner_in r)))
+          && not
+               (Array.existsi reactives ~f:(fun j t ->
+                  (not (List.mem p.used j ~equal:Int.equal))
+                  && has_partner_in r t ) )
+        then Doomed ray_idx
+        else per_ray (ray_idx + 1) (r :: before) rest
     in
     per_ray 0 [] p.star.content
   in
@@ -293,13 +390,27 @@ let exec ?on_event mcs : constellation =
       | [] -> ()
       | p :: rest -> (
         match expand ~root p with
-        | None ->
-          finished := p.star :: !finished;
+        | Doomed ray_idx ->
+          emit (fun () ->
+            DiagramDropped { star = p.star; reason = Stuck [ ray_idx ] } );
           grow rest
-        | Some links ->
+        | Maximal ->
+          let open_rays =
+            List.filter_mapi p.must ~f:(fun k m -> Option.some_if m k)
+          in
+          if List.is_empty open_rays then finished := p.star :: !finished
+          else
+            emit (fun () ->
+              DiagramDropped { star = p.star; reason = Stuck open_rays } );
+          grow rest
+        | Links links ->
           let next = List.map links ~f:(fun l -> l.grown) @ rest in
-          if not (List.is_empty links) then begin
+          if List.is_empty links then
+            emit (fun () ->
+              DiagramDropped { star = p.star; reason = ListedElsewhere } )
+          else begin
             Int.incr step;
+            if !step > !max_steps then raise (Step_limit !max_steps);
             let source_idx = List.length !finished in
             let first_waiting = source_idx + 1 + List.length rest in
             emit (fun () ->
@@ -323,7 +434,12 @@ let exec ?on_event mcs : constellation =
           end;
           grow next )
     in
-    grow [ { star = reactives.(root); used = [ root ] } ]
+    grow
+      [ { star = reactives.(root)
+        ; used = [ root ]
+        ; must = reactive_must.(root)
+        }
+      ]
   done;
   let result =
     List.rev !finished

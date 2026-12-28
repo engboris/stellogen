@@ -29,11 +29,10 @@
   #(if read 0 with 0 on q1 then q1)
   #(if read 1 with 1 on q1 then q1)})
 
-; erase leftover of computation that didn't reach
-; the accepting state
-(def kill (-a _ _ _))
+; a run that does not reach the accepting state is a stuck diagram:
+; it leaves nothing in the result
 
-(show (exec (exec #e    *#a) *#kill))
-(show (exec (exec #0000 *#a) *#kill))
-(show (exec (exec #0110 *#a) *#kill))
-(show (exec (exec #1110 *#a) *#kill))
+(show (exec #e *#a))
+(show (exec #0000 *#a))
+(show (exec #0110 *#a))
+(show (exec #1110 *#a))

@@ -19,12 +19,13 @@ The language changes often. When this skill and the repository disagree, the rep
 2. **Polarity drives interaction.** `+` provides, `-` requests, no sign is neutral. Two rays fuse when they have opposite polarities and their terms unify.
 3. **Stars are blocks of rays** in `[...]`. Variables are **local** to each star.
 4. **Constellations are groups of stars** in `{...}`. They are meant as unordered sets.
-5. **A star is reactive by default.** It exists once and is consumed when it fuses. Reactive stars react freely with each other. Whatever is left when nothing more can react is the result, and a star that never reacted simply stays in it.
-6. **`*` marks a catalyst.** A catalyst is reusable (a fresh copy per use), passive (it only reacts when a reactive ray comes looking for it), inert toward other catalysts, and dropped from the result. Rules, facts, lookup tables and tests are catalysts. `*{...}` and `*#name` mark every star.
-7. **There is no focus.** Nothing needs `@` to execute. The lexer still accepts `@` as a "seed" mark (a reactive star tried first) and two older examples use it, but leave it out of new code.
-8. **`!X` is a ground guard.** A ray containing `!X` cannot fuse until that position holds a term without variables. Use it when a ray must wait for its input instead of running backwards.
-9. **Nested `exec` chains stages**: `(exec c2 (exec c1 base))`. An `exec` result is reactive, so it feeds the next stage as is.
-10. **A file is two programs.** `sgen check` evaluates `spec` definitions and `§`-marked expressions; `sgen run` evaluates the unmarked ones; `(object x ...)` definitions are visible to both. Each phase only sees its own definitions plus the objects.
+5. **A star is reactive by default.** It is what is being computed: it is used at most once in a given interaction, and every interaction starts from a reactive star.
+6. **`*` marks a catalyst.** A catalyst is a rule: reusable (a fresh copy per use), passive (an interaction started from a reactive star has to reach it) and not part of the result. Rules, facts, lookup tables and tests are catalysts. `*{...}` and `*#name` mark every star.
+7. **`exec` computes the saturated diagrams.** A diagram is one way of plugging stars together from a reactive star. It is a result only if every ray that had a possible partner in the constellation got linked. The result is one star per such diagram, made of its free rays; a diagram that gets stuck leaves nothing. The order of stars and rays does not matter.
+8. **The starting point is the reactive star.** Nothing needs `@` to execute. The lexer still accepts `@` as a "seed" mark, which only moves a star's results to the front, and two older examples use it; leave it out of new code.
+9. **`!X` is a ground guard.** A ray containing `!X` cannot fuse until that position holds a term without variables. Use it when a ray must wait for its input instead of running backwards.
+10. **Nested `exec` chains stages**: `(exec c2 (exec c1 base))`. An `exec` result is reactive, so it feeds the next stage as is.
+11. **A file is two programs.** `sgen check` evaluates `spec` definitions and `§`-marked expressions; `sgen run` evaluates the unmarked ones; `(object x ...)` definitions are visible to both. Each phase only sees its own definitions plus the objects.
 
 ## Writing Process
 
@@ -33,7 +34,7 @@ The language changes often. When this skill and the repository disagree, the rep
 3. **Read the closest example** listed in examples.md.
 4. **Decide the marks first**: what is the data being computed (reactive) and what are the rules computing it (catalysts).
 5. **Write incrementally**: data, then rules, then the query, running the file after each step.
-6. **Run it.** `sgen eval file.sg` does both phases, check first. Programs can diverge, so run the built binary under a timeout:
+6. **Run it.** `sgen eval file.sg` does both phases, check first. An execution that takes more than 5000 linking steps stops with an error (`--max-steps N` changes the limit), but a single step can still be slow, so run the built binary under a timeout:
 
    ```bash
    dune build        # or: nix develop -c dune build
@@ -41,21 +42,22 @@ The language changes often. When this skill and the repository disagree, the rep
    ```
 
    Do not go through `dune exec` here: it wraps the process and defeats `timeout`. `sgen preprocess file.sg` shows the code after macro expansion.
-7. **Read the result.** A star that still carries polarised rays did not find a partner: that is how a failed query or a missing rule shows up. There is no error for it.
+7. **Read the result.** `{}` where a result was expected means every diagram got stuck: `sgen trace file.sg` prints each dropped diagram with the ray that was left unlinked. A polarised ray that is still in a result had no possible partner anywhere in the constellation (a wrong name, arity or constant).
 8. **Pin results down with `==`**, and put assertions that are checks in the check phase with `§`.
 
 ## Common Mistakes to Avoid
 
-- **Forgetting `*` on something used more than once.** A reactive rule is consumed by its first use, so a recursion stops after one step and leaves a stuck query plus a partial rule.
-- **Marking everything `*`.** Catalysts do not react with each other and are dropped, so the result is `{}`. Something must be reactive: the query or the data.
-- **Letting several reactive stars compete for one reactive star.** Only one of them gets it, and which one depends on the order the stars are written in. If a star must serve several partners, make it a catalyst.
+- **Forgetting `*` on something used more than once.** A reactive rule can be used once, so a recursion is stuck after one step and the result is `{}`.
+- **Marking everything `*`.** Catalysts do nothing on their own, so the result is `{}`. Something must be reactive: the query or the data.
+- **Expecting one winner when several reactive stars want the same star.** Each of them gets it, in its own diagram: `{ [(+tok)] [(-tok) left] [(-tok) right] }` gives `{ [left] [right] }`. Execution never commits to one alternative.
+- **Leaving the starting star out of the rules when a path can come back to it.** For proof structures write `(exec #start *#structure)` with `#start` one of the stars of `#structure`; otherwise a cyclic structure is accepted.
 - **Assuming variables are shared between stars.** They are local to each star.
 - **Wrong polarity.** A rule has one positive head and negative premises; a query is negative; facts are positive. A positive premise in a catalyst rule lets copies feed each other and usually diverges.
-- **Thinking in Prolog.** There is no clause order, no cut and no backtracking. Execution is saturation: every possible fusion fires, and a failed branch leaves a stuck star.
+- **Thinking in Prolog.** There is no clause order, no cut and no backtracking. Execution gives every saturated diagram at once, and a failed branch leaves nothing.
 - **Writing `#name` inside a term.** A call stands for a whole star or constellation; `[(-run #k X)]` is an error. Use a parametric definition instead.
 - **Reading `[a b]` the wrong way.** Inside a term it is a list; at constellation level it is a star of two rays.
 - **Crossing phases.** A `spec` or a `§` item cannot be referenced from the run phase, and a plain `def` cannot be referenced from a check. A value that is both checked and used by the run program must be an `object`.
-- **Checking an object that is not ground against a recursive test.** `(+nat X)` checked with `::*` against a recursive `nat` test never stops. Checks have no step limit.
+- **Checking an object that is not ground against a recursive test.** `(+nat X)` checked with `::*` against a recursive `nat` test has infinitely many diagrams: the check fails at the step limit.
 - **Calling a macro with the wrong number of arguments.** It is an error that names the arities the macro is defined for. Macros have fixed arity and no variadic patterns.
 
 ## Parametric Definitions

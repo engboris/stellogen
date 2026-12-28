@@ -1,0 +1,6 @@
+; In the check phase a check that does not terminate is a failed check,
+; and the following items are still checked.
+(spec loop *[(-c X) (+c (s X))])
+(object start [(+c 0) ok])
+§(== (exec #start #loop) ok)
+§(== a b)
